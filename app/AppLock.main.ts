@@ -5,7 +5,7 @@
 //
 // Keeps the main window hidden until the user proves who they are in a small,
 // separate lock window: with a secret (a numeric PIN or a password) and,
-// optionally, with OS verification such as Windows Hello. The app locks on
+// optionally, with their face in front of the camera. The app locks on
 // startup, when the main window is hidden (closed to tray), when the OS
 // session locks or suspends, after a period of system inactivity, and on
 // demand.
@@ -13,14 +13,21 @@
 // The lock window is also where the user picks which icon set the app wears
 // (window, taskbar and tray).
 //
+// Face unlock: the lock window runs the recognition models on the camera
+// image and sends face descriptors here, where they are compared with the
+// ones saved when the face was registered. Nothing leaves the computer. It
+// is a convenience, weaker than the secret: there is no liveness check, so a
+// good photo of the user can pass.
+//
 // Note: this is an access gate for the UI, not encryption. The message
 // database on disk is protected exactly as in upstream Signal Desktop.
 
 import { ipcMain, powerMonitor } from 'electron';
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 
 import { createLogger } from '../ts/logging/log.std.ts';
 import * as Errors from '../ts/types/errors.std.ts';
@@ -29,7 +36,15 @@ import {
   isAppLockIconId,
 } from '../ts/windows/applock/icons.std.ts';
 import type { AppLockIconIdType } from '../ts/windows/applock/icons.std.ts';
+import {
+  APP_LOCK_FACE_DESCRIPTOR_LENGTH,
+  APP_LOCK_FACE_MAX_SAMPLES,
+  APP_LOCK_FACE_MIN_SAMPLES,
+  APP_LOCK_FACE_NETS,
+} from '../ts/windows/applock/types.std.ts';
 import type {
+  AppLockFaceModelType,
+  AppLockFaceNetType,
   AppLockResultType,
   AppLockSecretKindType,
   AppLockSettingsType,
@@ -44,8 +59,14 @@ const MIN_LENGTH: Readonly<Record<AppLockSecretKindType, number>> = {
   password: 8,
 };
 const MAX_SECRET_LENGTH = 128;
-const MAX_OS_AUTH_MESSAGE_LENGTH = 200;
-const OS_AUTH_AVAILABILITY_TIMEOUT_MS = 3 * 1000;
+
+// Two descriptors of the same face are usually less than 0.45 apart, and
+// those of different people more than 0.6.
+const FACE_MATCH_DISTANCE = 0.48;
+// Matching descriptors needed in a row to unlock
+const FACE_MATCHES_NEEDED = 2;
+// Descriptors of other faces accepted before only the secret unlocks
+const MAX_FACE_FAILURES = 12;
 const MIN_LOCK_WINDOW_HEIGHT = 200;
 const MAX_LOCK_WINDOW_HEIGHT = 800;
 const DEFAULT_TIMEOUT_MINUTES = 5;
@@ -64,8 +85,10 @@ type StoredConfigType = {
   salt: string;
   hash: string;
   secretKind: AppLockSecretKindType;
-  // Whether OS verification is accepted in place of the secret
-  osAuth: boolean;
+  // Descriptors of the registered face; empty when face unlock is off
+  faceDescriptors: ReadonlyArray<ReadonlyArray<number>>;
+  // Reset when the secret is entered correctly
+  faceFailures: number;
   iconId: AppLockIconIdType;
   // 0 disables the inactivity lock
   timeoutMinutes: number;
@@ -73,16 +96,11 @@ type StoredConfigType = {
   retryNotBefore: number;
 };
 
-export type AppLockOsAuthType = Readonly<{
-  isAvailable: () => Promise<boolean>;
-  // Resolves to true only if the OS verified the user. `message` is shown by
-  // the OS in its dialog.
-  verify: (message: string) => Promise<boolean>;
-}>;
-
 export type AppLockOptionsType = Readonly<{
   userDataPath: string;
-  osAuth: AppLockOsAuthType;
+  // Folder with the face recognition models; see
+  // scripts/copy-applock-face-models.mjs
+  faceModelDir: string;
   // Creates the lock window without loading its page
   createLockWindow: () => Promise<BrowserWindow>;
   loadLockWindow: (window: BrowserWindow) => Promise<void>;
@@ -130,7 +148,7 @@ function parseSettings(value: unknown): AppLockSettingsType | undefined {
   if (typeof value !== 'object' || value == null) {
     return undefined;
   }
-  const { secretKind, secret, timeoutMinutes, osAuth } = value as Record<
+  const { secretKind, secret, timeoutMinutes } = value as Record<
     string,
     unknown
   >;
@@ -138,12 +156,60 @@ function parseSettings(value: unknown): AppLockSettingsType | undefined {
   if (
     !isSecretKind(secretKind) ||
     typeof secret !== 'string' ||
-    timeout == null ||
-    typeof osAuth !== 'boolean'
+    timeout == null
   ) {
     return undefined;
   }
-  return { secretKind, secret, timeoutMinutes: timeout, osAuth };
+  return { secretKind, secret, timeoutMinutes: timeout };
+}
+
+function parseFaceDescriptor(value: unknown): Array<number> | undefined {
+  if (
+    !Array.isArray(value) ||
+    value.length !== APP_LOCK_FACE_DESCRIPTOR_LENGTH ||
+    !value.every(item => typeof item === 'number' && Number.isFinite(item))
+  ) {
+    return undefined;
+  }
+  return value;
+}
+
+function parseFaceDescriptors(
+  value: unknown,
+  { min, max }: { min: number; max: number }
+): Array<Array<number>> | undefined {
+  if (!Array.isArray(value) || value.length < min || value.length > max) {
+    return undefined;
+  }
+  const result = new Array<Array<number>>();
+  for (const item of value) {
+    const descriptor = parseFaceDescriptor(item);
+    if (!descriptor) {
+      return undefined;
+    }
+    result.push(descriptor);
+  }
+  return result;
+}
+
+function faceDistance(
+  a: ReadonlyArray<number>,
+  b: ReadonlyArray<number>
+): number {
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    const difference = (a[i] ?? 0) - (b[i] ?? 0);
+    sum += difference * difference;
+  }
+  return Math.sqrt(sum);
+}
+
+function isFaceNet(value: unknown): value is AppLockFaceNetType {
+  return APP_LOCK_FACE_NETS.some(net => net === value);
+}
+
+function getFaceManifestPath(dir: string, net: AppLockFaceNetType): string {
+  return join(dir, `${net}_model-weights_manifest.json`);
 }
 
 function normalizeTimeout(value: unknown): number | undefined {
@@ -172,14 +238,19 @@ export class AppLock {
   // may pick the icon without entering the new secret again.
   #freshSetupWindow: BrowserWindow | undefined;
   #busy = false;
-  #osAuthInProgress = false;
-  // Bumped on every lock, so a slow OS verification can't unlock a later one
-  #lockGeneration = 0;
+  readonly #faceAvailable: boolean;
+  #faceMatchStreak = 0;
 
   constructor(options: AppLockOptionsType) {
     this.#options = options;
     this.#configPath = join(options.userDataPath, CONFIG_FILE_NAME);
     this.#config = this.#load();
+    this.#faceAvailable = APP_LOCK_FACE_NETS.every(net =>
+      existsSync(getFaceManifestPath(options.faceModelDir, net))
+    );
+    if (!this.#faceAvailable) {
+      log.warn('face recognition models not found; face unlock is off');
+    }
 
     ipcMain.handle('app-lock:get-state', event => {
       this.#assertSender(event);
@@ -189,11 +260,21 @@ export class AppLock {
       this.#assertSender(event);
       return this.#exclusive(() => this.#unlock(secret));
     });
-    // Not exclusive: the secret must stay usable while the OS dialog is open
-    ipcMain.handle('app-lock:os-auth', (event, message: unknown) => {
+    ipcMain.handle('app-lock:face-unlock', (event, descriptor: unknown) => {
       this.#assertSender(event);
-      return this.#unlockWithOsAuth(message);
+      return this.#unlockWithFace(descriptor);
     });
+    ipcMain.handle('app-lock:get-face-model', (event, net: unknown) => {
+      this.#assertSender(event);
+      return this.#readFaceModel(net);
+    });
+    ipcMain.handle(
+      'app-lock:set-face',
+      (event, descriptors: unknown, currentSecret: unknown) => {
+        this.#assertSender(event);
+        return this.#exclusive(() => this.#setFace(descriptors, currentSecret));
+      }
+    );
     ipcMain.handle('app-lock:setup', (event, settings: unknown) => {
       this.#assertSender(event);
       return this.#exclusive(() => this.#setup(settings));
@@ -290,7 +371,7 @@ export class AppLock {
     }
     log.info(`locking (${reason})`);
     this.#locked = true;
-    this.#lockGeneration += 1;
+    this.#faceMatchStreak = 0;
 
     const window = this.#mainWindow;
     const wasVisible = window != null && window.isVisible();
@@ -432,7 +513,6 @@ export class AppLock {
   }
 
   async #getState(): Promise<AppLockStateType> {
-    const osAuthAvailable = await this.#isOsAuthAvailable();
     const config = this.#config;
     return {
       mode: config ? 'unlock' : 'setup',
@@ -440,32 +520,15 @@ export class AppLock {
       timeoutMinutes: config?.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
       secretKind: config?.secretKind ?? 'pin',
       minLength: MIN_LENGTH,
-      osAuthAvailable,
-      osAuthEnabled: config?.osAuth ?? false,
+      faceAvailable: this.#faceAvailable,
+      faceEnrolled: this.#isFaceEnrolled(),
+      faceLocked: (config?.faceFailures ?? 0) >= MAX_FACE_FAILURES,
       iconId: this.getIconId(),
     };
   }
 
-  // Never rejects, and never keeps the lock window waiting for long.
-  async #isOsAuthAvailable(): Promise<boolean> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<boolean>(resolve => {
-      timer = setTimeout(() => {
-        log.warn('OS verification availability check timed out');
-        resolve(false);
-      }, OS_AUTH_AVAILABILITY_TIMEOUT_MS);
-    });
-    try {
-      return await Promise.race([this.#options.osAuth.isAvailable(), timeout]);
-    } catch (error) {
-      log.warn(
-        'OS verification availability check failed',
-        Errors.toLogFormat(error)
-      );
-      return false;
-    } finally {
-      clearTimeout(timer);
-    }
+  #isFaceEnrolled(): boolean {
+    return (this.#config?.faceDescriptors.length ?? 0) > 0;
   }
 
   #getRetryAfterMs(): number {
@@ -500,8 +563,17 @@ export class AppLock {
       expected.length === actual.length && timingSafeEqual(expected, actual);
 
     if (matches) {
-      if (config.failedAttempts !== 0 || config.retryNotBefore !== 0) {
-        this.#save({ ...config, failedAttempts: 0, retryNotBefore: 0 });
+      if (
+        config.failedAttempts !== 0 ||
+        config.retryNotBefore !== 0 ||
+        config.faceFailures !== 0
+      ) {
+        this.#save({
+          ...config,
+          failedAttempts: 0,
+          retryNotBefore: 0,
+          faceFailures: 0,
+        });
       }
       return { ok: true };
     }
@@ -531,44 +603,132 @@ export class AppLock {
     return result;
   }
 
-  async #unlockWithOsAuth(message: unknown): Promise<AppLockResultType> {
+  // Compares a descriptor computed by the lock window from the camera image
+  // with the registered ones.
+  async #unlockWithFace(rawDescriptor: unknown): Promise<AppLockResultType> {
     const config = this.#config;
     if (!config) {
       return { ok: false, reason: 'not-configured', retryAfterMs: 0 };
     }
-    if (!config.osAuth || !(await this.#isOsAuthAvailable())) {
-      return { ok: false, reason: 'os-auth-unavailable', retryAfterMs: 0 };
+    if (!this.#locked || !this.#faceAvailable || !this.#isFaceEnrolled()) {
+      return { ok: false, reason: 'face-unavailable', retryAfterMs: 0 };
     }
-    if (this.#osAuthInProgress) {
-      throw new Error('AppLock: OS verification already in progress');
+    if (config.faceFailures >= MAX_FACE_FAILURES) {
+      return { ok: false, reason: 'face-locked', retryAfterMs: 0 };
+    }
+    const descriptor = parseFaceDescriptor(rawDescriptor);
+    if (!descriptor) {
+      return { ok: false, reason: 'invalid', retryAfterMs: 0 };
     }
 
-    const generation = this.#lockGeneration;
-    let verified = false;
-    this.#osAuthInProgress = true;
-    try {
-      verified = await this.#options.osAuth.verify(
-        typeof message === 'string'
-          ? message.slice(0, MAX_OS_AUTH_MESSAGE_LENGTH)
-          : ''
+    const distance = Math.min(
+      ...config.faceDescriptors.map(known => faceDistance(known, descriptor))
+    );
+    if (distance >= FACE_MATCH_DISTANCE) {
+      this.#faceMatchStreak = 0;
+      const faceFailures = config.faceFailures + 1;
+      this.#save({ ...config, faceFailures });
+      log.warn(
+        `face not recognized (distance ${distance.toFixed(2)}, ` +
+          `failures: ${faceFailures})`
       );
-    } finally {
-      this.#osAuthInProgress = false;
+      return {
+        ok: false,
+        reason:
+          faceFailures >= MAX_FACE_FAILURES ? 'face-locked' : 'face-no-match',
+        retryAfterMs: 0,
+      };
     }
 
-    if (!verified) {
-      return { ok: false, reason: 'os-auth-failed', retryAfterMs: 0 };
+    this.#faceMatchStreak += 1;
+    if (this.#faceMatchStreak < FACE_MATCHES_NEEDED) {
+      return { ok: false, reason: 'face-again', retryAfterMs: 0 };
     }
-    // The secret may have been used, or OS verification turned off, while
-    // the OS dialog was open.
-    if (
-      this.#locked &&
-      generation === this.#lockGeneration &&
-      this.#config?.osAuth === true
-    ) {
+    log.info(`face recognized (distance ${distance.toFixed(2)})`);
+    if (config.faceFailures !== 0) {
+      this.#save({ ...config, faceFailures: 0 });
+    }
+    this.#finishUnlock();
+    return { ok: true };
+  }
+
+  async #readFaceModel(net: unknown): Promise<AppLockFaceModelType> {
+    if (!isFaceNet(net)) {
+      throw new Error('AppLock: unknown face model');
+    }
+    const dir = this.#options.faceModelDir;
+    const manifest: unknown = JSON.parse(
+      await readFile(getFaceManifestPath(dir, net), 'utf8')
+    );
+    if (!Array.isArray(manifest)) {
+      throw new Error('AppLock: malformed face model manifest');
+    }
+
+    const specs = new Array<unknown>();
+    const chunks = new Array<Buffer<ArrayBuffer>>();
+    for (const group of manifest as ReadonlyArray<Record<string, unknown>>) {
+      const { weights, paths } = group;
+      if (!Array.isArray(weights) || !Array.isArray(paths)) {
+        throw new Error('AppLock: malformed face model manifest');
+      }
+      specs.push(...weights);
+      for (const path of paths) {
+        // oxlint-disable-next-line no-await-in-loop
+        chunks.push(await readFile(join(dir, basename(String(path)))));
+      }
+    }
+    return { specs, data: new Uint8Array(Buffer.concat(chunks)) };
+  }
+
+  // Registers the face (or, with `null`, removes it). From the settings it
+  // needs the secret and unlocks; right after setting up it does neither,
+  // because the icon is still to be picked in the same window.
+  async #setFace(
+    rawDescriptors: unknown,
+    currentSecret: unknown
+  ): Promise<AppLockResultType> {
+    if (!this.#config) {
+      return { ok: false, reason: 'not-configured', retryAfterMs: 0 };
+    }
+    const faceDescriptors =
+      rawDescriptors == null
+        ? []
+        : parseFaceDescriptors(rawDescriptors, {
+            min: APP_LOCK_FACE_MIN_SAMPLES,
+            max: APP_LOCK_FACE_MAX_SAMPLES,
+          });
+    if (!faceDescriptors) {
+      return { ok: false, reason: 'invalid', retryAfterMs: 0 };
+    }
+    if (faceDescriptors.length > 0 && !this.#faceAvailable) {
+      return { ok: false, reason: 'face-unavailable', retryAfterMs: 0 };
+    }
+
+    const isFreshSetup = this.#isFreshSetup();
+    if (!isFreshSetup) {
+      const result = await this.#verify(currentSecret);
+      if (!result.ok) {
+        return result;
+      }
+    }
+
+    // Re-read: #verify may have reset the failed-attempt counters
+    this.#save({ ...this.#config, faceDescriptors, faceFailures: 0 });
+    log.info(
+      faceDescriptors.length > 0
+        ? `face registered (${faceDescriptors.length} samples)`
+        : 'face removed'
+    );
+    if (!isFreshSetup) {
       this.#finishUnlock();
     }
     return { ok: true };
+  }
+
+  #isFreshSetup(): boolean {
+    return (
+      this.#lockWindow != null && this.#freshSetupWindow === this.#lockWindow
+    );
   }
 
   async #setup(rawSettings: unknown): Promise<AppLockResultType> {
@@ -581,15 +741,11 @@ export class AppLock {
     ) {
       return { ok: false, reason: 'invalid', retryAfterMs: 0 };
     }
-    if (settings.osAuth && !(await this.#isOsAuthAvailable())) {
-      return { ok: false, reason: 'os-auth-unavailable', retryAfterMs: 0 };
-    }
 
     await this.#setSecret(settings);
-    log.info(
-      `configured (${settings.secretKind}, OS verification: ${settings.osAuth})`
-    );
-    // The window stays open for the icon to be picked; #setIcon unlocks.
+    log.info(`configured (${settings.secretKind})`);
+    // The window stays open for the face to be registered and the icon to be
+    // picked; #setIcon unlocks.
     this.#freshSetupWindow = this.#lockWindow;
     return { ok: true };
   }
@@ -605,9 +761,7 @@ export class AppLock {
       return { ok: false, reason: 'invalid', retryAfterMs: 0 };
     }
 
-    const isFreshSetup =
-      this.#lockWindow != null && this.#freshSetupWindow === this.#lockWindow;
-    if (!isFreshSetup) {
+    if (!this.#isFreshSetup()) {
       const result = await this.#verify(currentSecret);
       if (!result.ok) {
         return result;
@@ -651,14 +805,6 @@ export class AppLock {
     ) {
       return { ok: false, reason: 'invalid', retryAfterMs: 0 };
     }
-    // Only checked when turning it on, so it can always be turned off
-    if (
-      settings.osAuth &&
-      !previous.osAuth &&
-      !(await this.#isOsAuthAvailable())
-    ) {
-      return { ok: false, reason: 'os-auth-unavailable', retryAfterMs: 0 };
-    }
 
     const result = await this.#verify(currentSecret);
     if (!result.ok) {
@@ -671,15 +817,11 @@ export class AppLock {
       this.#save({
         ...config,
         timeoutMinutes: settings.timeoutMinutes,
-        osAuth: settings.osAuth,
       });
     } else {
       await this.#setSecret(settings);
     }
-    log.info(
-      `settings changed (${settings.secretKind}, ` +
-        `OS verification: ${settings.osAuth})`
-    );
+    log.info(`settings changed (${settings.secretKind})`);
     this.#finishUnlock();
     return { ok: true };
   }
@@ -691,7 +833,8 @@ export class AppLock {
       salt: salt.toString('base64'),
       hash: hash.toString('base64'),
       secretKind: settings.secretKind,
-      osAuth: settings.osAuth,
+      faceDescriptors: this.#config?.faceDescriptors ?? [],
+      faceFailures: 0,
       iconId: this.getIconId(),
       timeoutMinutes: settings.timeoutMinutes,
       failedAttempts: 0,
@@ -738,7 +881,8 @@ export class AppLock {
       salt,
       hash,
       secretKind,
-      osAuth,
+      faceDescriptors,
+      faceFailures,
       iconId,
       timeoutMinutes,
       failedAttempts,
@@ -752,7 +896,16 @@ export class AppLock {
       hash,
       // Files written before kinds existed only ever held a "PIN"
       secretKind: isSecretKind(secretKind) ? secretKind : 'pin',
-      osAuth: osAuth === true,
+      // A damaged list only turns face unlock off
+      faceDescriptors:
+        parseFaceDescriptors(faceDescriptors, {
+          min: APP_LOCK_FACE_MIN_SAMPLES,
+          max: APP_LOCK_FACE_MAX_SAMPLES,
+        }) ?? [],
+      faceFailures:
+        typeof faceFailures === 'number' && faceFailures > 0
+          ? Math.floor(faceFailures)
+          : 0,
       iconId: isAppLockIconId(iconId) ? iconId : DEFAULT_APP_LOCK_ICON_ID,
       timeoutMinutes:
         normalizeTimeout(timeoutMinutes) ?? DEFAULT_TIMEOUT_MINUTES,
@@ -765,7 +918,7 @@ export class AppLock {
   }
 
   #save(config: StoredConfigType): void {
-    writeFileSync(this.#configPath, `${JSON.stringify(config, null, 2)}\n`, {
+    writeFileSync(this.#configPath, `${JSON.stringify(config)}\n`, {
       mode: 0o600,
     });
     this.#config = config;

@@ -152,7 +152,26 @@
         color: #ffffff;
         font-weight: 600;
       }
-      #os-auth {
+      #face-panel {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+      }
+      video {
+        width: 200px;
+        height: 150px;
+        border-radius: 12px;
+        background: var(--lock-field);
+        object-fit: cover;
+        /* Like a mirror */
+        transform: scaleX(-1);
+      }
+      #face-status {
+        color: var(--lock-muted);
+        text-align: center;
+      }
+      #face-button {
         padding: 8px 12px;
         border: 1px solid var(--lock-border);
         border-radius: 8px;
@@ -181,6 +200,8 @@
         border-color: var(--lock-accent);
         background: var(--lock-field);
       }
+      #face-link,
+      #face-remove,
       #icon-link,
       #toggle {
         padding: 4px 0;
@@ -204,7 +225,13 @@
         <span id="current-label"></span>
         <input id="current" type="password" maxlength="128" />
       </label>
-      <button id="os-auth" type="button" hidden></button>
+      <div id="face-panel" hidden>
+        <video id="face-video" muted playsinline hidden></video>
+        <span id="face-status" role="status"></span>
+      </div>
+      <button id="face-button" type="button" hidden></button>
+      <button id="face-remove" type="button" hidden></button>
+      <span id="face-hint" class="hint" hidden></span>
 
       <fieldset id="kind-row" hidden>
         <legend id="kind-legend"></legend>
@@ -225,18 +252,20 @@
         <span id="confirm-label"></span>
         <input id="confirm" type="password" maxlength="128" />
       </label>
-      <label id="os-auth-row" class="choice" hidden>
-        <input id="os-auth-enabled" type="checkbox" />
-        <span>
-          <span id="os-auth-label"></span>
-          <span id="os-auth-hint" class="hint"></span>
-        </span>
-      </label>
       <label id="timeout-row" class="field" hidden>
         <span id="timeout-label"></span>
         <input id="timeout" type="number" min="0" max="1440" step="1" />
       </label>
 
+      <label id="face-setup-row" class="choice" hidden>
+        <input id="face-setup" type="checkbox" />
+        <span>
+          <span id="face-setup-label"></span>
+          <span id="face-setup-hint" class="hint"></span>
+        </span>
+      </label>
+
+      <button id="face-link" type="button" hidden></button>
       <button id="icon-link" type="button" hidden></button>
 
       <div id="icon-grid" role="radiogroup" hidden></div>

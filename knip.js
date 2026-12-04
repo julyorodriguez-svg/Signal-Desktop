@@ -28,6 +28,7 @@ const config = {
         'app/config.main.ts!',
         // Preload
         'ts/windows/about/preload.preload.ts!',
+        'ts/windows/applock/preload.preload.ts!',
         'ts/windows/calldiagnostic/preload.preload.ts!',
         'ts/windows/debuglog/preload.preload.ts!',
         'ts/windows/loading/preload.preload.ts!',
@@ -37,6 +38,7 @@ const config = {
         'ts/windows/sticker-creator/preload.preload.ts!',
         // DOM
         'ts/windows/about/app.dom.tsx!',
+        'ts/windows/applock/start.dom.ts!',
         'ts/windows/calldiagnostic/app.dom.tsx!',
         'ts/windows/debuglog/app.dom.tsx!',
         'ts/windows/loading/start.dom.ts!',

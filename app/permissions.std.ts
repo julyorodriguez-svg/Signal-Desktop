@@ -4,7 +4,11 @@
 // The list of permissions is here:
 //   https://electronjs.org/docs/api/session#sessetpermissionrequesthandlerhandler
 
-import type { session as ElectronSession, Session } from 'electron';
+import type {
+  session as ElectronSession,
+  Session,
+  WebContents,
+} from 'electron';
 
 import type { ConfigType } from './base_config.node.ts';
 import { createLogger } from '../ts/logging/log.std.ts';
@@ -28,10 +32,18 @@ const PERMISSIONS: Record<string, boolean> = {
   pointerLock: false,
 };
 
+// Fork-only: windows that may always use the camera (and only the camera);
+// see app/AppLock.main.ts
+const cameraAlwaysAllowed = new WeakSet<WebContents>();
+
+export function allowCameraFor(webContents: WebContents): void {
+  cameraAlwaysAllowed.add(webContents);
+}
+
 export function _createPermissionHandler(
   userConfig: Pick<ConfigType, 'get'>
 ): Parameters<typeof ElectronSession.prototype.setPermissionRequestHandler>[0] {
-  return (_webContents, permission, callback, details): void => {
+  return (webContents, permission, callback, details): void => {
     // We default 'media' permission to false, but the user can override that for
     // the microphone and camera.
     if (permission === 'media') {
@@ -46,6 +58,10 @@ export function _createPermissionHandler(
 
       if (!wantsAudio && !wantsVideo) {
         callback(false);
+        return;
+      }
+      if (webContents != null && cameraAlwaysAllowed.has(webContents)) {
+        callback(wantsVideo && !wantsAudio);
         return;
       }
       if (wantsAudio && !userConfig.get('mediaPermissions')) {

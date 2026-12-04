@@ -4,6 +4,8 @@
 import '../sandboxedInit.dom.ts';
 import { APP_LOCK_ICON_IDS } from './icons.std.ts';
 import type { AppLockIconIdType } from './icons.std.ts';
+import { APP_LOCK_FACE_MAX_SAMPLES } from './types.std.ts';
+import type { FaceCamera } from './face.dom.ts';
 import type {
   AppLockApiType,
   AppLockResultType,
@@ -55,16 +57,46 @@ const STRINGS = {
     kindLegend: 'Unlock with',
     kindPin: (min: number) => `PIN (numbers only, at least ${min})`,
     kindPassword: (min: number) => `Password (at least ${min} characters)`,
-    osAuthLabel: 'Also unlock with Windows Hello (face or fingerprint)',
-    osAuthHint: 'Windows also accepts the PIN of your Windows account there.',
-    useOsAuth: 'Use Windows Hello',
-    osAuthPrompt: 'Unlock the app',
-    osAuthWaiting: 'Waiting for Windows Hello…',
-    osAuthFailed: {
-      pin: 'Windows Hello did not verify you. Use your PIN.',
-      password: 'Windows Hello did not verify you. Use your password.',
+    faceSetupLabel: 'Set up face unlock next',
+    faceSetupHint: 'The camera recognizes you so you can skip typing.',
+    faceLink: 'Face unlock…',
+    faceTitle: 'Face unlock',
+    faceDescriptionSetup:
+      'Register your face to unlock by looking at the camera. You can also ' +
+      'skip this step.',
+    faceDescription: {
+      pin: 'Enter your PIN, then register your face or remove it.',
+      password: 'Enter your password, then register your face or remove it.',
     } satisfies ByKindType,
-    osAuthUnavailable: 'Windows Hello is not available on this computer.',
+    faceHint:
+      'Less secure than your PIN or password: a good photo of you could ' +
+      'unlock the app. Your face data never leaves this computer.',
+    faceEnroll: 'Register my face',
+    faceEnrollAgain: 'Register again',
+    faceRemove: 'Remove my face',
+    faceUseCamera: 'Use the camera',
+    faceStarting: 'Starting the camera…',
+    faceLook: 'Look at the camera…',
+    faceMany: 'Only one person can be in front of the camera.',
+    faceFar: 'Move closer to the camera.',
+    faceCapturing: (done: number, total: number) =>
+      `Hold still… ${done}/${total}`,
+    faceCaptured: 'Face captured.',
+    faceEnrolled: 'A face is registered.',
+    faceNotEnrolled: 'No face registered.',
+    faceWillRemove: 'The registered face will be removed.',
+    faceNothingToSave: 'Register your face first.',
+    faceNoMatch: 'Face not recognized…',
+    faceTimeout: 'No face recognized.',
+    faceEnrollTimeout: 'The face could not be captured. Try with more light.',
+    faceLocked: {
+      pin: 'Too many unrecognized faces. Use your PIN.',
+      password: 'Too many unrecognized faces. Use your password.',
+    } satisfies ByKindType,
+    faceCameraError:
+      'The camera could not be used. Check that it is connected, not in use ' +
+      'and allowed in the Windows privacy settings.',
+    faceUnavailable: 'Face unlock is not available in this build.',
     timeout: 'Lock after minutes of inactivity (0 = never)',
     iconTitle: 'Choose an icon',
     iconDescriptionSetup:
@@ -149,16 +181,50 @@ const STRINGS = {
     kindLegend: 'Desbloquear con',
     kindPin: (min: number) => `PIN (solo números, mínimo ${min})`,
     kindPassword: (min: number) => `Contraseña (mínimo ${min} caracteres)`,
-    osAuthLabel: 'Desbloquear también con Windows Hello (rostro o huella)',
-    osAuthHint: 'Ahí Windows también acepta el PIN de tu cuenta de Windows.',
-    useOsAuth: 'Usar Windows Hello',
-    osAuthPrompt: 'Desbloquear la aplicación',
-    osAuthWaiting: 'Esperando a Windows Hello…',
-    osAuthFailed: {
-      pin: 'Windows Hello no te ha verificado. Usa tu PIN.',
-      password: 'Windows Hello no te ha verificado. Usa tu contraseña.',
+    faceSetupLabel: 'Configurar a continuación el desbloqueo facial',
+    faceSetupHint: 'La cámara te reconoce y te ahorra escribir.',
+    faceLink: 'Desbloqueo facial…',
+    faceTitle: 'Desbloqueo facial',
+    faceDescriptionSetup:
+      'Registra tu rostro para desbloquear mirando a la cámara. También ' +
+      'puedes omitir este paso.',
+    faceDescription: {
+      pin: 'Introduce tu PIN y después registra tu rostro o elimínalo.',
+      password:
+        'Introduce tu contraseña y después registra tu rostro o elimínalo.',
     } satisfies ByKindType,
-    osAuthUnavailable: 'Windows Hello no está disponible en este equipo.',
+    faceHint:
+      'Es menos seguro que tu PIN o contraseña: una buena foto tuya podría ' +
+      'desbloquear la aplicación. Los datos de tu rostro no salen de este ' +
+      'ordenador.',
+    faceEnroll: 'Registrar mi rostro',
+    faceEnrollAgain: 'Repetir el registro',
+    faceRemove: 'Eliminar mi rostro',
+    faceUseCamera: 'Usar la cámara',
+    faceStarting: 'Iniciando la cámara…',
+    faceLook: 'Mira a la cámara…',
+    faceMany: 'Solo puede haber una persona delante de la cámara.',
+    faceFar: 'Acércate a la cámara.',
+    faceCapturing: (done: number, total: number) =>
+      `No te muevas… ${done}/${total}`,
+    faceCaptured: 'Rostro capturado.',
+    faceEnrolled: 'Hay un rostro registrado.',
+    faceNotEnrolled: 'No hay ningún rostro registrado.',
+    faceWillRemove: 'Se eliminará el rostro registrado.',
+    faceNothingToSave: 'Registra antes tu rostro.',
+    faceNoMatch: 'No reconozco el rostro…',
+    faceTimeout: 'No se ha reconocido ningún rostro.',
+    faceEnrollTimeout:
+      'No se ha podido capturar el rostro. Prueba con más luz.',
+    faceLocked: {
+      pin: 'Demasiados rostros no reconocidos. Usa tu PIN.',
+      password: 'Demasiados rostros no reconocidos. Usa tu contraseña.',
+    } satisfies ByKindType,
+    faceCameraError:
+      'No se ha podido usar la cámara. Comprueba que está conectada, que no ' +
+      'la usa otra aplicación y que está permitida en la privacidad de ' +
+      'Windows.',
+    faceUnavailable: 'El desbloqueo facial no está disponible en esta versión.',
     timeout: 'Bloquear tras minutos de inactividad (0 = nunca)',
     iconTitle: 'Elige un icono',
     iconDescriptionSetup:
@@ -232,7 +298,13 @@ const description = byId('description');
 const currentRow = byId('current-row');
 const currentLabel = byId('current-label');
 const currentInput = byId<HTMLInputElement>('current');
-const osAuthButton = byId<HTMLButtonElement>('os-auth');
+const facePanel = byId('face-panel');
+const faceVideo = byId<HTMLVideoElement>('face-video');
+const faceStatus = byId('face-status');
+const faceButton = byId<HTMLButtonElement>('face-button');
+const faceRemoveButton = byId<HTMLButtonElement>('face-remove');
+const faceHint = byId('face-hint');
+const faceLink = byId<HTMLButtonElement>('face-link');
 const kindRow = byId('kind-row');
 const kindPinInput = byId<HTMLInputElement>('kind-pin');
 const kindPasswordInput = byId<HTMLInputElement>('kind-password');
@@ -242,8 +314,8 @@ const newInput = byId<HTMLInputElement>('new');
 const confirmRow = byId('confirm-row');
 const confirmLabel = byId('confirm-label');
 const confirmInput = byId<HTMLInputElement>('confirm');
-const osAuthRow = byId('os-auth-row');
-const osAuthCheckbox = byId<HTMLInputElement>('os-auth-enabled');
+const faceSetupRow = byId('face-setup-row');
+const faceSetupCheckbox = byId<HTMLInputElement>('face-setup');
 const timeoutRow = byId('timeout-row');
 const timeoutInput = byId<HTMLInputElement>('timeout');
 const iconLink = byId<HTMLButtonElement>('icon-link');
@@ -254,15 +326,18 @@ const toggleButton = byId<HTMLButtonElement>('toggle');
 const submitButton = byId<HTMLButtonElement>('submit');
 
 byId('kind-legend').textContent = t.kindLegend;
-byId('os-auth-label').textContent = t.osAuthLabel;
-byId('os-auth-hint').textContent = t.osAuthHint;
+byId('face-setup-label').textContent = t.faceSetupLabel;
+byId('face-setup-hint').textContent = t.faceSetupHint;
+faceLink.textContent = t.faceLink;
+faceHint.textContent = t.faceHint;
+faceRemoveButton.textContent = t.faceRemove;
 byId('timeout-label').textContent = t.timeout;
-osAuthButton.textContent = t.useOsAuth;
 iconLink.textContent = t.iconLink;
 iconHint.textContent = t.iconHint;
 
-// 'icon' follows 'setup' as its second step, and is reachable from 'change'
-type ViewType = 'setup' | 'unlock' | 'change' | 'icon';
+// 'face' and 'icon' follow 'setup' as its next steps, and are reachable from
+// 'change'
+type ViewType = 'setup' | 'unlock' | 'change' | 'face' | 'icon';
 
 let state: AppLockStateType = {
   mode: 'unlock',
@@ -270,23 +345,45 @@ let state: AppLockStateType = {
   timeoutMinutes: 0,
   secretKind: 'pin',
   minLength: { pin: 4, password: 8 },
-  osAuthAvailable: false,
-  osAuthEnabled: false,
+  faceAvailable: false,
+  faceEnrolled: false,
+  faceLocked: false,
   iconId: 'bars',
 };
 let view: ViewType = 'unlock';
-// Right after setting up, the icon is picked without entering the secret
-let iconAfterSetup = false;
+// Right after setting up, the face is registered and the icon is picked
+// without entering the secret
+let afterSetup = false;
 let selectedIcon: AppLockIconIdType = state.iconId;
 // The kind picked for the new secret in the setup and settings views
 let selectedKind: AppLockSecretKindType = 'pin';
 let busy = false;
-let osAuthBusy = false;
+
+const FACE_SAMPLES = 5;
+const FACE_SAMPLE_INTERVAL_MS = 600;
+const FACE_FRAME_INTERVAL_MS = 150;
+// Samples of one registration further apart than this are not the same face
+const FACE_SAMPLE_MAX_DISTANCE = 0.5;
+const FACE_UNLOCK_TIMEOUT_MS = 20 * 1000;
+const FACE_ENROLL_TIMEOUT_MS = 40 * 1000;
+
+let faceCamera: FaceCamera | undefined;
+// Bumped to stop whatever is using the camera
+let faceRun = 0;
+let faceActive = false;
+// What the face view will save: new samples, or the removal of the old ones
+let faceSamples: Array<Array<number>> | undefined;
+let faceRemoval = false;
 let retryAt = 0;
 let retryTimer: ReturnType<typeof setInterval> | undefined;
 
-function canUseOsAuth(): boolean {
-  return view === 'unlock' && state.osAuthEnabled && state.osAuthAvailable;
+function canUseFace(): boolean {
+  return (
+    view === 'unlock' &&
+    state.faceAvailable &&
+    state.faceEnrolled &&
+    !state.faceLocked
+  );
 }
 
 function setInputMode(input: HTMLInputElement, kind: AppLockSecretKindType) {
@@ -321,7 +418,7 @@ function needsCurrentSecret(): boolean {
   return (
     view === 'unlock' ||
     view === 'change' ||
-    (view === 'icon' && !iconAfterSetup)
+    ((view === 'face' || view === 'icon') && !afterSetup)
   );
 }
 
@@ -335,7 +432,11 @@ function render(): void {
     description.textContent = t.unlockDescription[state.secretKind];
   } else if (view === 'change') {
     description.textContent = t.changeDescription[state.secretKind];
-  } else if (iconAfterSetup) {
+  } else if (view === 'face') {
+    description.textContent = afterSetup
+      ? t.faceDescriptionSetup
+      : t.faceDescription[state.secretKind];
+  } else if (afterSetup) {
     description.textContent = t.iconDescriptionSetup;
   } else {
     description.textContent = t.iconDescription[state.secretKind];
@@ -348,7 +449,23 @@ function render(): void {
       : t.currentSecret[state.secretKind];
   setInputMode(currentInput, state.secretKind);
 
-  osAuthButton.hidden = !canUseOsAuth();
+  // The camera image only shows while the camera is in use
+  facePanel.hidden = !(faceActive || view === 'face');
+  faceVideo.hidden = !faceActive;
+  if (view === 'face') {
+    faceButton.hidden = !state.faceAvailable;
+    faceButton.textContent =
+      state.faceEnrolled || faceSamples ? t.faceEnrollAgain : t.faceEnroll;
+    if (!faceActive) {
+      faceStatus.textContent = getFaceSummary();
+    }
+  } else {
+    faceButton.hidden = !canUseFace() || faceActive;
+    faceButton.textContent = t.faceUseCamera;
+  }
+  faceRemoveButton.hidden =
+    view !== 'face' || !state.faceEnrolled || faceRemoval || faceActive;
+  faceHint.hidden = view !== 'face';
 
   kindRow.hidden = !isEditing;
   byId('kind-pin-label').textContent = t.kindPin(state.minLength.pin);
@@ -367,13 +484,13 @@ function render(): void {
   confirmLabel.textContent = t.confirmSecret[selectedKind];
   setInputMode(confirmInput, selectedKind);
 
-  // Stays visible while enabled, so it can be turned off even if the OS no
-  // longer offers it.
-  osAuthRow.hidden =
-    !isEditing || !(state.osAuthAvailable || state.osAuthEnabled);
+  faceSetupRow.hidden = view !== 'setup' || !state.faceAvailable;
 
   timeoutRow.hidden = !isEditing;
   iconLink.hidden = view !== 'change';
+  // Stays reachable while a face is registered, so that it can be removed
+  faceLink.hidden =
+    view !== 'change' || !(state.faceAvailable || state.faceEnrolled);
 
   iconGrid.hidden = view !== 'icon';
   iconHint.hidden = view !== 'icon';
@@ -383,13 +500,13 @@ function render(): void {
 
   if (view === 'unlock') {
     submitButton.textContent = t.unlock;
-  } else if (view === 'icon' && iconAfterSetup) {
+  } else if (afterSetup) {
     submitButton.textContent = t.continue;
   } else {
     submitButton.textContent = t.save;
   }
   // Setting up only moves forward
-  toggleButton.hidden = view === 'setup' || (view === 'icon' && iconAfterSetup);
+  toggleButton.hidden = view === 'setup' || afterSetup;
   toggleButton.textContent =
     view === 'unlock' ? t.showSettings : t.hideSettings;
 
@@ -400,7 +517,19 @@ function updateDisabled(): void {
   // Only what checks the current secret is throttled
   const throttled = needsCurrentSecret() && retryAt > Date.now();
   submitButton.disabled = busy || throttled;
-  osAuthButton.disabled = osAuthBusy;
+}
+
+function getFaceSummary(): string {
+  if (!state.faceAvailable) {
+    return t.faceUnavailable;
+  }
+  if (faceSamples) {
+    return t.faceCaptured;
+  }
+  if (faceRemoval) {
+    return t.faceWillRemove;
+  }
+  return state.faceEnrolled ? t.faceEnrolled : t.faceNotEnrolled;
 }
 
 function showMessage(text: string, kind: 'error' | 'info' = 'error'): void {
@@ -437,12 +566,8 @@ function handleFailure(result: AppLockResultType): void {
     return;
   }
 
-  if (result.reason === 'os-auth-failed') {
-    showMessage(t.osAuthFailed[state.secretKind]);
-    return;
-  }
-  if (result.reason === 'os-auth-unavailable') {
-    showMessage(t.osAuthUnavailable);
+  if (result.reason === 'face-unavailable') {
+    showMessage(t.faceUnavailable);
     return;
   }
 
@@ -477,10 +602,13 @@ async function submit(): Promise<AppLockResultType | undefined> {
   if (view === 'unlock') {
     return window.AppLock.unlock(currentInput.value);
   }
+  if (view === 'face') {
+    return submitFace();
+  }
   if (view === 'icon') {
     return window.AppLock.setIcon(
       selectedIcon,
-      iconAfterSetup ? '' : currentInput.value
+      afterSetup ? '' : currentInput.value
     );
   }
 
@@ -517,7 +645,6 @@ async function submit(): Promise<AppLockResultType | undefined> {
     secretKind: selectedKind,
     secret,
     timeoutMinutes,
-    osAuth: !osAuthRow.hidden && osAuthCheckbox.checked,
   };
   if (view === 'change') {
     return window.AppLock.change(currentInput.value, settings);
@@ -525,46 +652,194 @@ async function submit(): Promise<AppLockResultType | undefined> {
 
   const result = await window.AppLock.setup(settings);
   if (result.ok) {
-    // The lock is in place; the same window now offers the icons
+    // The lock is in place; the same window now offers the face and the icons
     state = {
       ...state,
       mode: 'unlock',
       secretKind: settings.secretKind,
       timeoutMinutes: settings.timeoutMinutes,
-      osAuthEnabled: settings.osAuth,
     };
-    iconAfterSetup = true;
+    afterSetup = true;
     selectedIcon = state.iconId;
+    view = !faceSetupRow.hidden && faceSetupCheckbox.checked ? 'face' : 'icon';
+    render();
+  }
+  return result;
+}
+
+async function submitFace(): Promise<AppLockResultType | undefined> {
+  stopFace();
+  if (!faceSamples && !faceRemoval) {
+    if (afterSetup) {
+      // Skipped
+      view = 'icon';
+      render();
+    } else {
+      showMessage(t.faceNothingToSave);
+    }
+    return undefined;
+  }
+
+  const result = await window.AppLock.setFace(
+    faceSamples ?? null,
+    afterSetup ? '' : currentInput.value
+  );
+  // From the settings, the main process closes this window on success
+  if (result.ok && afterSetup) {
+    state = { ...state, faceEnrolled: faceSamples != null };
     view = 'icon';
     render();
   }
   return result;
 }
 
-// The secret stays usable while the OS dialog is open, so this neither sets
-// `busy` nor disables the form.
-async function unlockWithOsAuth(): Promise<void> {
-  if (osAuthBusy || !canUseOsAuth()) {
-    return;
-  }
+function stopFace(): void {
+  faceRun += 1;
+  faceActive = false;
+  faceCamera?.stop();
+}
 
-  osAuthBusy = true;
-  updateDisabled();
-  if (retryAt <= Date.now()) {
-    showMessage(t.osAuthWaiting, 'info');
-  }
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => {
+    setTimeout(resolve, ms);
+  });
+}
+
+// Turns the camera on and feeds what it sees to `onFrame` until that returns
+// true, the time runs out (`onTimeout`) or something else takes the camera.
+// The rest of the window stays usable meanwhile.
+async function runFace(
+  timeoutMs: number,
+  onFrame: (
+    frame: Awaited<ReturnType<FaceCamera['read']>>,
+    distance: (a: ReadonlyArray<number>, b: ReadonlyArray<number>) => number
+  ) => Promise<boolean>,
+  onTimeout: () => void
+): Promise<void> {
+  stopFace();
+  const run = faceRun;
+  faceActive = true;
+  faceStatus.textContent = t.faceStarting;
+  render();
+
   try {
-    const result = await window.AppLock.unlockWithOsAuth(t.osAuthPrompt);
-    // On success the main process closes this window.
-    if (!result.ok) {
-      handleFailure(result);
+    const { FaceCamera: Camera, faceDistance } = await import('./face.dom.ts');
+    faceCamera ??= new Camera(window.AppLock, faceVideo);
+    const camera = faceCamera;
+    await camera.start();
+    if (run !== faceRun) {
+      return;
+    }
+    faceStatus.textContent = t.faceLook;
+
+    const deadline = Date.now() + timeoutMs;
+    while (run === faceRun) {
+      if (Date.now() > deadline) {
+        onTimeout();
+        break;
+      }
+      // oxlint-disable-next-line no-await-in-loop
+      const frame = await camera.read();
+      if (run !== faceRun) {
+        return;
+      }
+      if (frame.kind === 'many') {
+        faceStatus.textContent = t.faceMany;
+      } else if (frame.kind === 'far') {
+        faceStatus.textContent = t.faceFar;
+      } else if (frame.kind === 'none') {
+        faceStatus.textContent = t.faceLook;
+      }
+      // oxlint-disable-next-line no-await-in-loop
+      if (await onFrame(frame, faceDistance)) {
+        break;
+      }
+      // oxlint-disable-next-line no-await-in-loop
+      await sleep(FACE_FRAME_INTERVAL_MS);
     }
   } catch {
-    showMessage(t.failed);
+    if (run === faceRun) {
+      showMessage(t.faceCameraError);
+    }
   } finally {
-    osAuthBusy = false;
-    updateDisabled();
+    if (run === faceRun) {
+      stopFace();
+      render();
+    }
   }
+}
+
+async function unlockWithFace(): Promise<void> {
+  if (faceActive || !canUseFace()) {
+    return;
+  }
+  await runFace(
+    FACE_UNLOCK_TIMEOUT_MS,
+    async frame => {
+      if (frame.kind !== 'face') {
+        return false;
+      }
+      const result = await window.AppLock.unlockWithFace(frame.descriptor);
+      // On success the main process closes this window.
+      if (result.ok) {
+        return true;
+      }
+      if (result.reason === 'face-again') {
+        faceStatus.textContent = t.faceLook;
+        return false;
+      }
+      if (result.reason === 'face-no-match') {
+        faceStatus.textContent = t.faceNoMatch;
+        return false;
+      }
+      if (result.reason === 'face-locked') {
+        state = { ...state, faceLocked: true };
+        showMessage(t.faceLocked[state.secretKind]);
+      } else {
+        handleFailure(result);
+      }
+      return true;
+    },
+    () => {
+      if (retryAt <= Date.now()) {
+        showMessage(t.faceTimeout, 'info');
+      }
+    }
+  );
+}
+
+async function enrollFace(): Promise<void> {
+  const samples = new Array<Array<number>>();
+  let lastSampleAt = 0;
+  showMessage('');
+  await runFace(
+    FACE_ENROLL_TIMEOUT_MS,
+    async (frame, distance) => {
+      if (frame.kind !== 'face') {
+        return false;
+      }
+      const [first] = samples;
+      if (
+        first &&
+        distance(first, frame.descriptor) > FACE_SAMPLE_MAX_DISTANCE
+      ) {
+        // Somebody else, or a bad image: start over
+        samples.length = 0;
+      }
+      if (Date.now() - lastSampleAt >= FACE_SAMPLE_INTERVAL_MS) {
+        samples.push(frame.descriptor);
+        lastSampleAt = Date.now();
+      }
+      faceStatus.textContent = t.faceCapturing(samples.length, FACE_SAMPLES);
+      if (samples.length < FACE_SAMPLES) {
+        return false;
+      }
+      faceSamples = samples.slice(0, APP_LOCK_FACE_MAX_SAMPLES);
+      faceRemoval = false;
+      return true;
+    },
+    () => showMessage(t.faceEnrollTimeout)
+  );
 }
 
 form.addEventListener('submit', event => {
@@ -592,8 +867,14 @@ form.addEventListener('submit', event => {
   })();
 });
 
-osAuthButton.addEventListener('click', () => {
-  void unlockWithOsAuth();
+faceButton.addEventListener('click', () => {
+  void (view === 'face' ? enrollFace() : unlockWithFace());
+});
+
+faceRemoveButton.addEventListener('click', () => {
+  faceSamples = undefined;
+  faceRemoval = true;
+  render();
 });
 
 function onKindChange(): void {
@@ -609,12 +890,14 @@ function resetEditFields(): void {
   selectedKind = state.secretKind;
   newInput.value = '';
   confirmInput.value = '';
-  osAuthCheckbox.checked = state.osAuthEnabled;
+  faceSamples = undefined;
+  faceRemoval = false;
   timeoutInput.value = String(state.timeoutMinutes);
   selectedIcon = state.iconId;
 }
 
 function showView(next: ViewType): void {
+  stopFace();
   view = next;
   resetEditFields();
   if (retryAt <= Date.now()) {
@@ -625,12 +908,16 @@ function showView(next: ViewType): void {
 }
 
 toggleButton.addEventListener('click', () => {
-  // 'unlock' opens the settings; the icons go back to them
+  // 'unlock' opens the settings; the face and the icons go back to them
   showView(view === 'change' ? 'unlock' : 'change');
 });
 
 iconLink.addEventListener('click', () => {
   showView('icon');
+});
+
+faceLink.addEventListener('click', () => {
+  showView('face');
 });
 
 // Keeps the window as tall as the page, whichever view is showing
@@ -655,16 +942,16 @@ async function init(): Promise<void> {
   }
   (view === 'setup' ? newInput : currentInput).focus();
 
-  // Offer OS verification right away, but only once the user is actually at
+  // Look for the face right away, but only once the user is actually at
   // this window: it may have been opened in the background by a timeout.
-  if (canUseOsAuth()) {
+  if (canUseFace()) {
     if (document.hasFocus()) {
-      void unlockWithOsAuth();
+      void unlockWithFace();
     } else {
       window.addEventListener(
         'focus',
         () => {
-          void unlockWithOsAuth();
+          void unlockWithFace();
         },
         { once: true }
       );

@@ -8,7 +8,11 @@ import type { AppLockApiType } from './types.std.ts';
 const AppLock: AppLockApiType = {
   getState: () => ipcRenderer.invoke('app-lock:get-state'),
   unlock: secret => ipcRenderer.invoke('app-lock:unlock', secret),
-  unlockWithOsAuth: message => ipcRenderer.invoke('app-lock:os-auth', message),
+  unlockWithFace: descriptor =>
+    ipcRenderer.invoke('app-lock:face-unlock', descriptor),
+  getFaceModel: net => ipcRenderer.invoke('app-lock:get-face-model', net),
+  setFace: (descriptors, currentSecret) =>
+    ipcRenderer.invoke('app-lock:set-face', descriptors, currentSecret),
   setup: settings => ipcRenderer.invoke('app-lock:setup', settings),
   change: (currentSecret, settings) =>
     ipcRenderer.invoke('app-lock:change', currentSecret, settings),

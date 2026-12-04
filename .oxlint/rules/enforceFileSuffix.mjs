@@ -160,6 +160,7 @@ const DOM_PACKAGES = new Set([
   '@react-aria/focus',
   '@react-aria/interactions',
   '@react-aria/utils',
+  '@vladmandic/face-api',
   '@react-spring/web',
   '@tanstack/react-virtual',
   'blob-util',

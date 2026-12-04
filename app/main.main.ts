@@ -77,7 +77,7 @@ import * as userConfig from './user_config.main.ts';
 //   data directory has been set.
 import * as attachments from './attachments.node.ts';
 import { AppLock } from './AppLock.main.ts';
-import { appLockOsAuth } from './AppLockOsAuth.node.ts';
+import { allowCameraFor } from './permissions.std.ts';
 import type { AppLockIconIdType } from '../ts/windows/applock/icons.std.ts';
 import * as attachmentChannel from './attachment_channel.main.ts';
 import * as bounce from '../ts/services/bounce.main.ts';
@@ -1524,6 +1524,8 @@ async function createLockWindow(): Promise<BrowserWindow> {
     },
   });
   lockWindow.removeMenu();
+  // Face unlock needs the camera whatever the app's own camera setting says
+  allowCameraFor(lockWindow.webContents);
 
   await handleCommonWindowEvents(lockWindow);
 
@@ -2644,7 +2646,7 @@ app.on('ready', async () => {
   ) {
     appLock = new AppLock({
       userDataPath,
-      osAuth: appLockOsAuth,
+      faceModelDir: join(rootDir, 'applock-face-models'),
       createLockWindow,
       loadLockWindow,
       shouldPostponeIdleLock: () => preventDisplaySleepService.isEnabled(),

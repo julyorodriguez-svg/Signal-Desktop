@@ -35,6 +35,9 @@ jobs:
       - name: Prepare app lock build
         run: pnpm run prepare-applock-build
 
+      - name: Copy face recognition models
+        run: pnpm run copy-applock-face-models
+
       - name: Run generate
         run: pnpm run generate
 
