@@ -48,6 +48,8 @@ export type AppLockResultType = Readonly<
         | 'throttled'
         | 'invalid'
         | 'not-configured'
+        // The settings were not opened with `openSettings`
+        | 'not-authorized'
         // The face matched, but another matching descriptor is needed
         | 'face-again'
         | 'face-no-match'
@@ -72,24 +74,20 @@ export type AppLockApiType = Readonly<{
     descriptor: ReadonlyArray<number>
   ) => Promise<AppLockResultType>;
   getFaceModel: (net: AppLockFaceNetType) => Promise<AppLockFaceModelType>;
-  // Registers the face, or removes it with `null`. `currentSecret` is not
-  // checked right after `setup` succeeded in the same window; otherwise
-  // this also unlocks.
-  setFace: (
-    descriptors: ReadonlyArray<ReadonlyArray<number>> | null,
-    currentSecret: string
-  ) => Promise<AppLockResultType>;
   setup: (settings: AppLockSettingsType) => Promise<AppLockResultType>;
-  change: (
-    currentSecret: string,
-    settings: AppLockSettingsType
+  // Checks the secret and, if it is right, lets this window use `change`,
+  // `setFace` and `setIcon` until `closeSettings` or until it closes.
+  openSettings: (secret: string) => Promise<AppLockResultType>;
+  closeSettings: () => Promise<void>;
+  // Saves the settings and unlocks
+  change: (settings: AppLockSettingsType) => Promise<AppLockResultType>;
+  // Registers the face, or removes it with `null`. Right after `setup` the
+  // window stays open for the icon; from the settings this also unlocks.
+  setFace: (
+    descriptors: ReadonlyArray<ReadonlyArray<number>> | null
   ) => Promise<AppLockResultType>;
-  // Picks the icon set and unlocks. `currentSecret` is not checked right
-  // after `setup` succeeded in the same window.
-  setIcon: (
-    iconId: AppLockIconIdType,
-    currentSecret: string
-  ) => Promise<AppLockResultType>;
+  // Picks the icon set and unlocks
+  setIcon: (iconId: AppLockIconIdType) => Promise<AppLockResultType>;
   // Asks for the window to be made as tall as the page content
   resize: (height: number) => Promise<void>;
 }>;

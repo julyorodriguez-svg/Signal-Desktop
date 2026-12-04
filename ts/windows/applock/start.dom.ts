@@ -36,10 +36,14 @@ const STRINGS = {
     setupDescription:
       'You will need this every time you open the app on this computer.',
     changeTitle: 'Lock settings',
+    authTitle: 'Lock settings',
+    authDescription: {
+      pin: 'Enter your PIN to open the lock settings.',
+      password: 'Enter your password to open the lock settings.',
+    } satisfies ByKindType,
     changeDescription: {
-      pin: 'Enter your current PIN. Leave the new one empty to keep it.',
-      password:
-        'Enter your current password. Leave the new one empty to keep it.',
+      pin: 'Leave the new PIN empty to keep the current one.',
+      password: 'Leave the new password empty to keep the current one.',
     } satisfies ByKindType,
     secret: { pin: 'PIN', password: 'Password' } satisfies ByKindType,
     currentSecret: {
@@ -64,10 +68,7 @@ const STRINGS = {
     faceDescriptionSetup:
       'Register your face to unlock by looking at the camera. You can also ' +
       'skip this step.',
-    faceDescription: {
-      pin: 'Enter your PIN, then register your face or remove it.',
-      password: 'Enter your password, then register your face or remove it.',
-    } satisfies ByKindType,
+    faceDescription: 'Register your face again or remove it.',
     faceHint:
       'Less secure than your PIN or password: a good photo of you could ' +
       'unlock the app. Your face data never leaves this computer.',
@@ -102,10 +103,7 @@ const STRINGS = {
     iconDescriptionSetup:
       'It is used for the window, the taskbar and the system tray. You can ' +
       'change it later from the lock settings.',
-    iconDescription: {
-      pin: 'Enter your PIN and choose the new icon.',
-      password: 'Enter your password and choose the new icon.',
-    } satisfies ByKindType,
+    iconDescription: 'Choose the new icon.',
     iconHint: 'Windows shortcuts can take a while to show the new icon.',
     iconLink: 'Change icon…',
     iconNames: {
@@ -160,10 +158,15 @@ const STRINGS = {
     setupDescription:
       'Lo necesitarás cada vez que abras la aplicación en este ordenador.',
     changeTitle: 'Ajustes de bloqueo',
-    changeDescription: {
-      pin: 'Introduce tu PIN actual. Deja el nuevo vacío para conservarlo.',
+    authTitle: 'Ajustes de bloqueo',
+    authDescription: {
+      pin: 'Introduce tu PIN para acceder a los ajustes de bloqueo.',
       password:
-        'Introduce tu contraseña actual. Deja la nueva vacía para conservarla.',
+        'Introduce tu contraseña para acceder a los ajustes de bloqueo.',
+    } satisfies ByKindType,
+    changeDescription: {
+      pin: 'Deja el PIN nuevo vacío para conservar el actual.',
+      password: 'Deja la contraseña nueva vacía para conservar la actual.',
     } satisfies ByKindType,
     secret: { pin: 'PIN', password: 'Contraseña' } satisfies ByKindType,
     currentSecret: {
@@ -188,11 +191,7 @@ const STRINGS = {
     faceDescriptionSetup:
       'Registra tu rostro para desbloquear mirando a la cámara. También ' +
       'puedes omitir este paso.',
-    faceDescription: {
-      pin: 'Introduce tu PIN y después registra tu rostro o elimínalo.',
-      password:
-        'Introduce tu contraseña y después registra tu rostro o elimínalo.',
-    } satisfies ByKindType,
+    faceDescription: 'Registra tu rostro de nuevo o elimínalo.',
     faceHint:
       'Es menos seguro que tu PIN o contraseña: una buena foto tuya podría ' +
       'desbloquear la aplicación. Los datos de tu rostro no salen de este ' +
@@ -230,10 +229,7 @@ const STRINGS = {
     iconDescriptionSetup:
       'Se usa en la ventana, la barra de tareas y la bandeja del sistema. ' +
       'Puedes cambiarlo más adelante desde los ajustes de bloqueo.',
-    iconDescription: {
-      pin: 'Introduce tu PIN y elige el icono nuevo.',
-      password: 'Introduce tu contraseña y elige el icono nuevo.',
-    } satisfies ByKindType,
+    iconDescription: 'Elige el icono nuevo.',
     iconHint:
       'Los accesos directos de Windows pueden tardar en mostrar el icono nuevo.',
     iconLink: 'Cambiar icono…',
@@ -337,7 +333,8 @@ iconHint.textContent = t.iconHint;
 
 // 'face' and 'icon' follow 'setup' as its next steps, and are reachable from
 // 'change'
-type ViewType = 'setup' | 'unlock' | 'change' | 'face' | 'icon';
+// 'auth' asks for the secret before the settings ('change') open
+type ViewType = 'setup' | 'unlock' | 'auth' | 'change' | 'face' | 'icon';
 
 let state: AppLockStateType = {
   mode: 'unlock',
@@ -415,11 +412,7 @@ function addIconOption(id: AppLockIconIdType): void {
 APP_LOCK_ICON_IDS.forEach(addIconOption);
 
 function needsCurrentSecret(): boolean {
-  return (
-    view === 'unlock' ||
-    view === 'change' ||
-    ((view === 'face' || view === 'icon') && !afterSetup)
-  );
+  return view === 'unlock' || view === 'auth';
 }
 
 function render(): void {
@@ -430,16 +423,18 @@ function render(): void {
     description.textContent = t.setupDescription;
   } else if (view === 'unlock') {
     description.textContent = t.unlockDescription[state.secretKind];
+  } else if (view === 'auth') {
+    description.textContent = t.authDescription[state.secretKind];
   } else if (view === 'change') {
     description.textContent = t.changeDescription[state.secretKind];
   } else if (view === 'face') {
     description.textContent = afterSetup
       ? t.faceDescriptionSetup
-      : t.faceDescription[state.secretKind];
+      : t.faceDescription;
   } else if (afterSetup) {
     description.textContent = t.iconDescriptionSetup;
   } else {
-    description.textContent = t.iconDescription[state.secretKind];
+    description.textContent = t.iconDescription;
   }
 
   currentRow.hidden = !needsCurrentSecret();
@@ -602,14 +597,19 @@ async function submit(): Promise<AppLockResultType | undefined> {
   if (view === 'unlock') {
     return window.AppLock.unlock(currentInput.value);
   }
+  if (view === 'auth') {
+    const result = await window.AppLock.openSettings(currentInput.value);
+    if (result.ok) {
+      currentInput.value = '';
+      showView('change');
+    }
+    return result;
+  }
   if (view === 'face') {
     return submitFace();
   }
   if (view === 'icon') {
-    return window.AppLock.setIcon(
-      selectedIcon,
-      afterSetup ? '' : currentInput.value
-    );
+    return window.AppLock.setIcon(selectedIcon);
   }
 
   const timeoutMinutes = readTimeout();
@@ -647,7 +647,7 @@ async function submit(): Promise<AppLockResultType | undefined> {
     timeoutMinutes,
   };
   if (view === 'change') {
-    return window.AppLock.change(currentInput.value, settings);
+    return window.AppLock.change(settings);
   }
 
   const result = await window.AppLock.setup(settings);
@@ -680,10 +680,7 @@ async function submitFace(): Promise<AppLockResultType | undefined> {
     return undefined;
   }
 
-  const result = await window.AppLock.setFace(
-    faceSamples ?? null,
-    afterSetup ? '' : currentInput.value
-  );
+  const result = await window.AppLock.setFace(faceSamples ?? null);
   // From the settings, the main process closes this window on success
   if (result.ok && afterSetup) {
     state = { ...state, faceEnrolled: faceSamples != null };
@@ -908,8 +905,17 @@ function showView(next: ViewType): void {
 }
 
 toggleButton.addEventListener('click', () => {
-  // 'unlock' opens the settings; the face and the icons go back to them
-  showView(view === 'change' ? 'unlock' : 'change');
+  if (view === 'unlock') {
+    // The settings only open once the secret has been entered
+    showView('auth');
+  } else if (view === 'face' || view === 'icon') {
+    showView('change');
+  } else {
+    if (view === 'change') {
+      void window.AppLock.closeSettings();
+    }
+    showView('unlock');
+  }
 });
 
 iconLink.addEventListener('click', () => {

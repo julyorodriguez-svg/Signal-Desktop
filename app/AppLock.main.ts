@@ -7,7 +7,7 @@
 // separate lock window: with a secret (a numeric PIN or a password) and,
 // optionally, with their face in front of the camera. The app locks on
 // startup, when the main window is hidden (closed to tray), when the OS
-// session locks or suspends, after a period of system inactivity, and on
+// session locks or suspends, after a period without using the app, and on
 // demand.
 //
 // The lock window is also where the user picks which icon set the app wears
@@ -22,7 +22,11 @@
 // Note: this is an access gate for the UI, not encryption. The message
 // database on disk is protected exactly as in upstream Signal Desktop.
 
-import { ipcMain, powerMonitor } from 'electron';
+import {
+  BrowserWindow as ElectronBrowserWindow,
+  ipcMain,
+  powerMonitor,
+} from 'electron';
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -237,6 +241,10 @@ export class AppLock {
   // The lock window in which the lock was just set up. Until it closes, it
   // may pick the icon without entering the new secret again.
   #freshSetupWindow: BrowserWindow | undefined;
+  // The lock window in which the secret was entered to open the settings
+  #settingsWindow: BrowserWindow | undefined;
+  // When the app was last seen in use; see #checkIdle
+  #lastActiveAt = Date.now();
   #busy = false;
   readonly #faceAvailable: boolean;
   #faceMatchStreak = 0;
@@ -268,31 +276,30 @@ export class AppLock {
       this.#assertSender(event);
       return this.#readFaceModel(net);
     });
-    ipcMain.handle(
-      'app-lock:set-face',
-      (event, descriptors: unknown, currentSecret: unknown) => {
-        this.#assertSender(event);
-        return this.#exclusive(() => this.#setFace(descriptors, currentSecret));
-      }
-    );
+    ipcMain.handle('app-lock:set-face', (event, descriptors: unknown) => {
+      this.#assertSender(event);
+      return this.#exclusive(() => this.#setFace(descriptors));
+    });
+    ipcMain.handle('app-lock:open-settings', (event, secret: unknown) => {
+      this.#assertSender(event);
+      return this.#exclusive(() => this.#openSettings(secret));
+    });
+    ipcMain.handle('app-lock:close-settings', event => {
+      this.#assertSender(event);
+      this.#settingsWindow = undefined;
+    });
     ipcMain.handle('app-lock:setup', (event, settings: unknown) => {
       this.#assertSender(event);
       return this.#exclusive(() => this.#setup(settings));
     });
-    ipcMain.handle(
-      'app-lock:change',
-      (event, currentSecret: unknown, settings: unknown) => {
-        this.#assertSender(event);
-        return this.#exclusive(() => this.#change(currentSecret, settings));
-      }
-    );
-    ipcMain.handle(
-      'app-lock:set-icon',
-      (event, iconId: unknown, currentSecret: unknown) => {
-        this.#assertSender(event);
-        return this.#exclusive(() => this.#setIcon(iconId, currentSecret));
-      }
-    );
+    ipcMain.handle('app-lock:change', (event, settings: unknown) => {
+      this.#assertSender(event);
+      return this.#exclusive(() => this.#change(settings));
+    });
+    ipcMain.handle('app-lock:set-icon', (event, iconId: unknown) => {
+      this.#assertSender(event);
+      return this.#exclusive(() => this.#setIcon(iconId));
+    });
     ipcMain.handle('app-lock:resize', (event, height: unknown) => {
       this.#assertSender(event);
       this.#resizeLockWindow(height);
@@ -396,18 +403,33 @@ export class AppLock {
     }
   }
 
+  // The app counts as in use while one of its windows has the focus and the
+  // user is at the keyboard or mouse. Working in other programs does not
+  // keep it unlocked.
   #checkIdle(): void {
+    if (this.#locked) {
+      return;
+    }
+    const now = Date.now();
+    const isInUse =
+      ElectronBrowserWindow.getFocusedWindow() != null &&
+      powerMonitor.getSystemIdleTime() * 1000 < 2 * IDLE_CHECK_INTERVAL_MS;
+    if (isInUse || this.#options.shouldPostponeIdleLock()) {
+      this.#lastActiveAt = now;
+      return;
+    }
+
     const config = this.#config;
-    if (this.#locked || !config || config.timeoutMinutes <= 0) {
+    if (!config || config.timeoutMinutes <= 0) {
       return;
     }
-    if (powerMonitor.getSystemIdleTime() < config.timeoutMinutes * 60) {
-      return;
+    // A clock set backwards must not postpone the lock
+    if (this.#lastActiveAt > now) {
+      this.#lastActiveAt = now;
     }
-    if (this.#options.shouldPostponeIdleLock()) {
-      return;
+    if (now - this.#lastActiveAt >= config.timeoutMinutes * 60 * 1000) {
+      this.lock('inactivity');
     }
-    this.lock('inactivity');
   }
 
   #showLockWindow({ inactive = false } = {}): void {
@@ -680,13 +702,25 @@ export class AppLock {
     return { specs, data: new Uint8Array(Buffer.concat(chunks)) };
   }
 
+  // Lets the lock window change the settings once the secret is entered
+  async #openSettings(secret: unknown): Promise<AppLockResultType> {
+    const result = await this.#verify(secret);
+    if (result.ok) {
+      this.#settingsWindow = this.#lockWindow;
+    }
+    return result;
+  }
+
+  #isSettingsOpen(): boolean {
+    return (
+      this.#lockWindow != null && this.#settingsWindow === this.#lockWindow
+    );
+  }
+
   // Registers the face (or, with `null`, removes it). From the settings it
-  // needs the secret and unlocks; right after setting up it does neither,
-  // because the icon is still to be picked in the same window.
-  async #setFace(
-    rawDescriptors: unknown,
-    currentSecret: unknown
-  ): Promise<AppLockResultType> {
+  // unlocks; right after setting up it does not, because the icon is still
+  // to be picked in the same window.
+  async #setFace(rawDescriptors: unknown): Promise<AppLockResultType> {
     if (!this.#config) {
       return { ok: false, reason: 'not-configured', retryAfterMs: 0 };
     }
@@ -705,14 +739,10 @@ export class AppLock {
     }
 
     const isFreshSetup = this.#isFreshSetup();
-    if (!isFreshSetup) {
-      const result = await this.#verify(currentSecret);
-      if (!result.ok) {
-        return result;
-      }
+    if (!isFreshSetup && !this.#isSettingsOpen()) {
+      return { ok: false, reason: 'not-authorized', retryAfterMs: 0 };
     }
 
-    // Re-read: #verify may have reset the failed-attempt counters
     this.#save({ ...this.#config, faceDescriptors, faceFailures: 0 });
     log.info(
       faceDescriptors.length > 0
@@ -750,26 +780,19 @@ export class AppLock {
     return { ok: true };
   }
 
-  async #setIcon(
-    iconId: unknown,
-    currentSecret: unknown
-  ): Promise<AppLockResultType> {
-    if (!this.#config) {
+  async #setIcon(iconId: unknown): Promise<AppLockResultType> {
+    const config = this.#config;
+    if (!config) {
       return { ok: false, reason: 'not-configured', retryAfterMs: 0 };
     }
     if (!isAppLockIconId(iconId)) {
       return { ok: false, reason: 'invalid', retryAfterMs: 0 };
     }
 
-    if (!this.#isFreshSetup()) {
-      const result = await this.#verify(currentSecret);
-      if (!result.ok) {
-        return result;
-      }
+    if (!this.#isFreshSetup() && !this.#isSettingsOpen()) {
+      return { ok: false, reason: 'not-authorized', retryAfterMs: 0 };
     }
 
-    // Re-read: #verify may have reset the failed-attempt counters
-    const config = this.#config;
     if (config.iconId !== iconId) {
       this.#save({ ...config, iconId });
       log.info(`icon changed to ${iconId}`);
@@ -783,10 +806,7 @@ export class AppLock {
     return { ok: true };
   }
 
-  async #change(
-    currentSecret: unknown,
-    rawSettings: unknown
-  ): Promise<AppLockResultType> {
+  async #change(rawSettings: unknown): Promise<AppLockResultType> {
     const previous = this.#config;
     if (!previous) {
       return { ok: false, reason: 'not-configured', retryAfterMs: 0 };
@@ -806,16 +826,13 @@ export class AppLock {
       return { ok: false, reason: 'invalid', retryAfterMs: 0 };
     }
 
-    const result = await this.#verify(currentSecret);
-    if (!result.ok) {
-      return result;
+    if (!this.#isSettingsOpen()) {
+      return { ok: false, reason: 'not-authorized', retryAfterMs: 0 };
     }
 
     if (keepSecret) {
-      // Re-read: #verify may have reset the failed-attempt counters
-      const config = this.#config ?? previous;
       this.#save({
-        ...config,
+        ...previous,
         timeoutMinutes: settings.timeoutMinutes,
       });
     } else {
@@ -845,7 +862,9 @@ export class AppLock {
   #finishUnlock(): void {
     log.info('unlocked');
     this.#locked = false;
+    this.#lastActiveAt = Date.now();
     this.#freshSetupWindow = undefined;
+    this.#settingsWindow = undefined;
     this.#closeLockWindow();
 
     const shouldShow = this.#showMainOnUnlock;

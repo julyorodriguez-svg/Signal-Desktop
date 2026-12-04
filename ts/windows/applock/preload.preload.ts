@@ -11,13 +11,12 @@ const AppLock: AppLockApiType = {
   unlockWithFace: descriptor =>
     ipcRenderer.invoke('app-lock:face-unlock', descriptor),
   getFaceModel: net => ipcRenderer.invoke('app-lock:get-face-model', net),
-  setFace: (descriptors, currentSecret) =>
-    ipcRenderer.invoke('app-lock:set-face', descriptors, currentSecret),
   setup: settings => ipcRenderer.invoke('app-lock:setup', settings),
-  change: (currentSecret, settings) =>
-    ipcRenderer.invoke('app-lock:change', currentSecret, settings),
-  setIcon: (iconId, currentSecret) =>
-    ipcRenderer.invoke('app-lock:set-icon', iconId, currentSecret),
+  openSettings: secret => ipcRenderer.invoke('app-lock:open-settings', secret),
+  closeSettings: () => ipcRenderer.invoke('app-lock:close-settings'),
+  change: settings => ipcRenderer.invoke('app-lock:change', settings),
+  setFace: descriptors => ipcRenderer.invoke('app-lock:set-face', descriptors),
+  setIcon: iconId => ipcRenderer.invoke('app-lock:set-icon', iconId),
   resize: height => ipcRenderer.invoke('app-lock:resize', height),
 };
 
