@@ -3,10 +3,12 @@
 
 // App lock (fork-only feature).
 //
-// Keeps the main window hidden until a PIN is entered in a small, separate
-// lock window. The app locks on startup, when the main window is hidden
-// (closed to tray), when the OS session locks or suspends, after a period of
-// system inactivity, and on demand.
+// Keeps the main window hidden until the user proves who they are in a small,
+// separate lock window: with a secret (a numeric PIN or a password) and,
+// optionally, with OS verification such as Windows Hello. The app locks on
+// startup, when the main window is hidden (closed to tray), when the OS
+// session locks or suspends, after a period of system inactivity, and on
+// demand.
 //
 // Note: this is an access gate for the UI, not encryption. The message
 // database on disk is protected exactly as in upstream Signal Desktop.
@@ -21,14 +23,23 @@ import { createLogger } from '../ts/logging/log.std.ts';
 import * as Errors from '../ts/types/errors.std.ts';
 import type {
   AppLockResultType,
+  AppLockSecretKindType,
+  AppLockSettingsType,
   AppLockStateType,
 } from '../ts/windows/applock/types.std.ts';
 
 const log = createLogger('AppLock');
 
 const CONFIG_FILE_NAME = 'app-lock.json';
-const MIN_PIN_LENGTH = 4;
-const MAX_PIN_LENGTH = 128;
+const MIN_LENGTH: Readonly<Record<AppLockSecretKindType, number>> = {
+  pin: 4,
+  password: 8,
+};
+const MAX_SECRET_LENGTH = 128;
+const MAX_OS_AUTH_MESSAGE_LENGTH = 200;
+const OS_AUTH_AVAILABILITY_TIMEOUT_MS = 3 * 1000;
+const MIN_LOCK_WINDOW_HEIGHT = 200;
+const MAX_LOCK_WINDOW_HEIGHT = 800;
 const DEFAULT_TIMEOUT_MINUTES = 5;
 const MAX_TIMEOUT_MINUTES = 24 * 60;
 const IDLE_CHECK_INTERVAL_MS = 5 * 1000;
@@ -44,14 +55,25 @@ const SCRYPT_OPTIONS = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 type StoredConfigType = {
   salt: string;
   hash: string;
+  secretKind: AppLockSecretKindType;
+  // Whether OS verification is accepted in place of the secret
+  osAuth: boolean;
   // 0 disables the inactivity lock
   timeoutMinutes: number;
   failedAttempts: number;
   retryNotBefore: number;
 };
 
+export type AppLockOsAuthType = Readonly<{
+  isAvailable: () => Promise<boolean>;
+  // Resolves to true only if the OS verified the user. `message` is shown by
+  // the OS in its dialog.
+  verify: (message: string) => Promise<boolean>;
+}>;
+
 export type AppLockOptionsType = Readonly<{
   userDataPath: string;
+  osAuth: AppLockOsAuthType;
   // Creates the lock window without loading its page
   createLockWindow: () => Promise<BrowserWindow>;
   loadLockWindow: (window: BrowserWindow) => Promise<void>;
@@ -62,12 +84,12 @@ export type AppLockOptionsType = Readonly<{
 }>;
 
 function derive(
-  pin: string,
+  secret: string,
   salt: Buffer<ArrayBuffer>
 ): Promise<Buffer<ArrayBuffer>> {
   return new Promise((resolve, reject) => {
     scrypt(
-      pin.normalize('NFKC'),
+      secret.normalize('NFKC'),
       salt,
       SCRYPT_KEY_LENGTH,
       SCRYPT_OPTIONS,
@@ -82,12 +104,35 @@ function derive(
   });
 }
 
-function isValidPin(pin: unknown): pin is string {
-  return (
-    typeof pin === 'string' &&
-    pin.length >= MIN_PIN_LENGTH &&
-    pin.length <= MAX_PIN_LENGTH
-  );
+function isSecretKind(value: unknown): value is AppLockSecretKindType {
+  return value === 'pin' || value === 'password';
+}
+
+function isValidSecret(kind: AppLockSecretKindType, secret: string): boolean {
+  if (secret.length < MIN_LENGTH[kind] || secret.length > MAX_SECRET_LENGTH) {
+    return false;
+  }
+  return kind === 'password' || /^[0-9]+$/.test(secret);
+}
+
+function parseSettings(value: unknown): AppLockSettingsType | undefined {
+  if (typeof value !== 'object' || value == null) {
+    return undefined;
+  }
+  const { secretKind, secret, timeoutMinutes, osAuth } = value as Record<
+    string,
+    unknown
+  >;
+  const timeout = normalizeTimeout(timeoutMinutes);
+  if (
+    !isSecretKind(secretKind) ||
+    typeof secret !== 'string' ||
+    timeout == null ||
+    typeof osAuth !== 'boolean'
+  ) {
+    return undefined;
+  }
+  return { secretKind, secret, timeoutMinutes: timeout, osAuth };
 }
 
 function normalizeTimeout(value: unknown): number | undefined {
@@ -113,6 +158,9 @@ export class AppLock {
   #lockWindowPromise: Promise<void> | undefined;
   #showMainOnUnlock = false;
   #busy = false;
+  #osAuthInProgress = false;
+  // Bumped on every lock, so a slow OS verification can't unlock a later one
+  #lockGeneration = 0;
 
   constructor(options: AppLockOptionsType) {
     this.#options = options;
@@ -123,31 +171,30 @@ export class AppLock {
       this.#assertSender(event);
       return this.#getState();
     });
-    ipcMain.handle('app-lock:unlock', (event, pin: unknown) => {
+    ipcMain.handle('app-lock:unlock', (event, secret: unknown) => {
       this.#assertSender(event);
-      return this.#exclusive(() => this.#unlock(pin));
+      return this.#exclusive(() => this.#unlock(secret));
+    });
+    // Not exclusive: the secret must stay usable while the OS dialog is open
+    ipcMain.handle('app-lock:os-auth', (event, message: unknown) => {
+      this.#assertSender(event);
+      return this.#unlockWithOsAuth(message);
+    });
+    ipcMain.handle('app-lock:setup', (event, settings: unknown) => {
+      this.#assertSender(event);
+      return this.#exclusive(() => this.#setup(settings));
     });
     ipcMain.handle(
-      'app-lock:setup',
-      (event, pin: unknown, timeoutMinutes: unknown) => {
-        this.#assertSender(event);
-        return this.#exclusive(() => this.#setup(pin, timeoutMinutes));
-      }
-    );
-    ipcMain.handle(
       'app-lock:change',
-      (
-        event,
-        currentPin: unknown,
-        newPin: unknown,
-        timeoutMinutes: unknown
-      ) => {
+      (event, currentSecret: unknown, settings: unknown) => {
         this.#assertSender(event);
-        return this.#exclusive(() =>
-          this.#change(currentPin, newPin, timeoutMinutes)
-        );
+        return this.#exclusive(() => this.#change(currentSecret, settings));
       }
     );
+    ipcMain.handle('app-lock:resize', (event, height: unknown) => {
+      this.#assertSender(event);
+      this.#resizeLockWindow(height);
+    });
 
     powerMonitor.on('lock-screen', () => this.lock('os-lock-screen'));
     powerMonitor.on('suspend', () => this.lock('os-suspend'));
@@ -197,7 +244,7 @@ export class AppLock {
       }
     });
 
-    // Closing to tray locks the app, so reopening it requires the PIN.
+    // Closing to tray locks the app, so reopening it requires unlocking.
     window.on('hide', () => {
       if (!this.#locked) {
         this.lock('main-window-hidden', { showLockWindow: false });
@@ -218,6 +265,7 @@ export class AppLock {
     }
     log.info(`locking (${reason})`);
     this.#locked = true;
+    this.#lockGeneration += 1;
 
     const window = this.#mainWindow;
     const wasVisible = window != null && window.isVisible();
@@ -315,6 +363,26 @@ export class AppLock {
     }
   }
 
+  #resizeLockWindow(height: unknown): void {
+    const window = this.#lockWindow;
+    if (
+      !window ||
+      window.isDestroyed() ||
+      typeof height !== 'number' ||
+      !Number.isFinite(height)
+    ) {
+      return;
+    }
+    const target = Math.min(
+      Math.max(Math.ceil(height), MIN_LOCK_WINDOW_HEIGHT),
+      MAX_LOCK_WINDOW_HEIGHT
+    );
+    const [width, current] = window.getContentSize();
+    if (width != null && current !== target) {
+      window.setContentSize(width, target);
+    }
+  }
+
   #assertSender(event: IpcMainInvokeEvent): void {
     const window = this.#lockWindow;
     if (
@@ -338,14 +406,40 @@ export class AppLock {
     }
   }
 
-  #getState(): AppLockStateType {
+  async #getState(): Promise<AppLockStateType> {
+    const osAuthAvailable = await this.#isOsAuthAvailable();
     const config = this.#config;
     return {
       mode: config ? 'unlock' : 'setup',
       retryAfterMs: this.#getRetryAfterMs(),
       timeoutMinutes: config?.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
-      minPinLength: MIN_PIN_LENGTH,
+      secretKind: config?.secretKind ?? 'pin',
+      minLength: MIN_LENGTH,
+      osAuthAvailable,
+      osAuthEnabled: config?.osAuth ?? false,
     };
+  }
+
+  // Never rejects, and never keeps the lock window waiting for long.
+  async #isOsAuthAvailable(): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<boolean>(resolve => {
+      timer = setTimeout(() => {
+        log.warn('OS verification availability check timed out');
+        resolve(false);
+      }, OS_AUTH_AVAILABILITY_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([this.#options.osAuth.isAvailable(), timeout]);
+    } catch (error) {
+      log.warn(
+        'OS verification availability check failed',
+        Errors.toLogFormat(error)
+      );
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   #getRetryAfterMs(): number {
@@ -358,8 +452,8 @@ export class AppLock {
     return Math.max(0, Math.min(remaining, MAX_DELAY_MS));
   }
 
-  // Checks the PIN and keeps the failed-attempt bookkeeping up to date.
-  async #verify(pin: unknown): Promise<AppLockResultType> {
+  // Checks the secret and keeps the failed-attempt bookkeeping up to date.
+  async #verify(secret: unknown): Promise<AppLockResultType> {
     const config = this.#config;
     if (!config) {
       return { ok: false, reason: 'not-configured', retryAfterMs: 0 };
@@ -370,12 +464,12 @@ export class AppLock {
       return { ok: false, reason: 'throttled', retryAfterMs };
     }
 
-    if (typeof pin !== 'string' || pin.length > MAX_PIN_LENGTH) {
+    if (typeof secret !== 'string' || secret.length > MAX_SECRET_LENGTH) {
       return { ok: false, reason: 'invalid', retryAfterMs: 0 };
     }
 
     const expected = Buffer.from(config.hash, 'base64');
-    const actual = await derive(pin, Buffer.from(config.salt, 'base64'));
+    const actual = await derive(secret, Buffer.from(config.salt, 'base64'));
     const matches =
       expected.length === actual.length && timingSafeEqual(expected, actual);
 
@@ -399,70 +493,144 @@ export class AppLock {
       failedAttempts,
       retryNotBefore: delay > 0 ? Date.now() + delay : 0,
     });
-    log.warn(`wrong PIN (failed attempts: ${failedAttempts})`);
-    return { ok: false, reason: 'wrong-pin', retryAfterMs: delay };
+    log.warn(`wrong secret (failed attempts: ${failedAttempts})`);
+    return { ok: false, reason: 'wrong-secret', retryAfterMs: delay };
   }
 
-  async #unlock(pin: unknown): Promise<AppLockResultType> {
-    const result = await this.#verify(pin);
+  async #unlock(secret: unknown): Promise<AppLockResultType> {
+    const result = await this.#verify(secret);
     if (result.ok) {
       this.#finishUnlock();
     }
     return result;
   }
 
-  async #setup(
-    pin: unknown,
-    timeoutMinutes: unknown
-  ): Promise<AppLockResultType> {
-    const timeout = normalizeTimeout(timeoutMinutes);
-    // Setting up is only possible while no PIN exists
-    if (this.#config || !isValidPin(pin) || timeout == null) {
-      return { ok: false, reason: 'invalid', retryAfterMs: 0 };
+  async #unlockWithOsAuth(message: unknown): Promise<AppLockResultType> {
+    const config = this.#config;
+    if (!config) {
+      return { ok: false, reason: 'not-configured', retryAfterMs: 0 };
+    }
+    if (!config.osAuth || !(await this.#isOsAuthAvailable())) {
+      return { ok: false, reason: 'os-auth-unavailable', retryAfterMs: 0 };
+    }
+    if (this.#osAuthInProgress) {
+      throw new Error('AppLock: OS verification already in progress');
     }
 
-    await this.#setPin(pin, timeout);
-    log.info('PIN configured');
+    const generation = this.#lockGeneration;
+    let verified = false;
+    this.#osAuthInProgress = true;
+    try {
+      verified = await this.#options.osAuth.verify(
+        typeof message === 'string'
+          ? message.slice(0, MAX_OS_AUTH_MESSAGE_LENGTH)
+          : ''
+      );
+    } finally {
+      this.#osAuthInProgress = false;
+    }
+
+    if (!verified) {
+      return { ok: false, reason: 'os-auth-failed', retryAfterMs: 0 };
+    }
+    // The secret may have been used, or OS verification turned off, while
+    // the OS dialog was open.
+    if (
+      this.#locked &&
+      generation === this.#lockGeneration &&
+      this.#config?.osAuth === true
+    ) {
+      this.#finishUnlock();
+    }
+    return { ok: true };
+  }
+
+  async #setup(rawSettings: unknown): Promise<AppLockResultType> {
+    const settings = parseSettings(rawSettings);
+    // Setting up is only possible while nothing is configured
+    if (
+      this.#config ||
+      !settings ||
+      !isValidSecret(settings.secretKind, settings.secret)
+    ) {
+      return { ok: false, reason: 'invalid', retryAfterMs: 0 };
+    }
+    if (settings.osAuth && !(await this.#isOsAuthAvailable())) {
+      return { ok: false, reason: 'os-auth-unavailable', retryAfterMs: 0 };
+    }
+
+    await this.#setSecret(settings);
+    log.info(
+      `configured (${settings.secretKind}, OS verification: ${settings.osAuth})`
+    );
     this.#finishUnlock();
     return { ok: true };
   }
 
   async #change(
-    currentPin: unknown,
-    newPin: unknown,
-    timeoutMinutes: unknown
+    currentSecret: unknown,
+    rawSettings: unknown
   ): Promise<AppLockResultType> {
-    const timeout = normalizeTimeout(timeoutMinutes);
-    const keepPin = newPin == null || newPin === '';
-    if (timeout == null || (!keepPin && !isValidPin(newPin))) {
-      return { ok: false, reason: 'invalid', retryAfterMs: 0 };
+    const previous = this.#config;
+    if (!previous) {
+      return { ok: false, reason: 'not-configured', retryAfterMs: 0 };
     }
 
-    const result = await this.#verify(currentPin);
+    const settings = parseSettings(rawSettings);
+    if (!settings) {
+      return { ok: false, reason: 'invalid', retryAfterMs: 0 };
+    }
+    const keepSecret = settings.secret === '';
+    if (
+      keepSecret
+        ? // Switching kind needs a new secret of that kind
+          settings.secretKind !== previous.secretKind
+        : !isValidSecret(settings.secretKind, settings.secret)
+    ) {
+      return { ok: false, reason: 'invalid', retryAfterMs: 0 };
+    }
+    // Only checked when turning it on, so it can always be turned off
+    if (
+      settings.osAuth &&
+      !previous.osAuth &&
+      !(await this.#isOsAuthAvailable())
+    ) {
+      return { ok: false, reason: 'os-auth-unavailable', retryAfterMs: 0 };
+    }
+
+    const result = await this.#verify(currentSecret);
     if (!result.ok) {
       return result;
     }
 
-    if (keepPin) {
-      const config = this.#config;
-      if (config) {
-        this.#save({ ...config, timeoutMinutes: timeout });
-      }
+    if (keepSecret) {
+      // Re-read: #verify may have reset the failed-attempt counters
+      const config = this.#config ?? previous;
+      this.#save({
+        ...config,
+        timeoutMinutes: settings.timeoutMinutes,
+        osAuth: settings.osAuth,
+      });
     } else {
-      await this.#setPin(newPin, timeout);
+      await this.#setSecret(settings);
     }
-    log.info('lock settings changed');
+    log.info(
+      `settings changed (${settings.secretKind}, ` +
+        `OS verification: ${settings.osAuth})`
+    );
     this.#finishUnlock();
     return { ok: true };
   }
 
-  async #setPin(pin: string, timeoutMinutes: number): Promise<void> {
+  async #setSecret(settings: AppLockSettingsType): Promise<void> {
     const salt = randomBytes(16);
-    const hash = await derive(pin, salt);
+    const hash = await derive(settings.secret, salt);
     this.#save({
       salt: salt.toString('base64'),
       hash: hash.toString('base64'),
-      timeoutMinutes,
+      secretKind: settings.secretKind,
+      osAuth: settings.osAuth,
+      timeoutMinutes: settings.timeoutMinutes,
       failedAttempts: 0,
       retryNotBefore: 0,
     });
@@ -496,20 +664,30 @@ export class AppLock {
       throw error;
     }
 
-    // A present but unreadable file must not silently fall back to "no PIN",
-    // so anything unexpected here is fatal.
+    // A present but unreadable file must not silently fall back to "nothing
+    // configured", so anything unexpected here is fatal.
     const parsed: unknown = JSON.parse(text);
     if (typeof parsed !== 'object' || parsed == null) {
       throw new Error('AppLock: malformed config file');
     }
-    const { salt, hash, timeoutMinutes, failedAttempts, retryNotBefore } =
-      parsed as Record<string, unknown>;
+    const {
+      salt,
+      hash,
+      secretKind,
+      osAuth,
+      timeoutMinutes,
+      failedAttempts,
+      retryNotBefore,
+    } = parsed as Record<string, unknown>;
     if (typeof salt !== 'string' || typeof hash !== 'string') {
       throw new Error('AppLock: malformed config file');
     }
     return {
       salt,
       hash,
+      // Files written before kinds existed only ever held a "PIN"
+      secretKind: isSecretKind(secretKind) ? secretKind : 'pin',
+      osAuth: osAuth === true,
       timeoutMinutes:
         normalizeTimeout(timeoutMinutes) ?? DEFAULT_TIMEOUT_MINUTES,
       failedAttempts:

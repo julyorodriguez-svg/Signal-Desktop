@@ -76,6 +76,7 @@ import * as userConfig from './user_config.main.ts';
 //   data directory has been set.
 import * as attachments from './attachments.node.ts';
 import { AppLock } from './AppLock.main.ts';
+import { appLockOsAuth } from './AppLockOsAuth.node.ts';
 import * as attachmentChannel from './attachment_channel.main.ts';
 import * as bounce from '../ts/services/bounce.main.ts';
 import * as updater from '../ts/updater/index.main.ts';
@@ -1421,8 +1422,9 @@ async function showScreenShareWindow(sourceName: string | undefined) {
 let aboutWindow: BrowserWindow | undefined;
 async function createLockWindow(): Promise<BrowserWindow> {
   const lockWindow = new BrowserWindow({
+    // The page asks for the height it needs once it has rendered
     width: 400,
-    height: 440,
+    height: 300,
     useContentSize: true,
     resizable: false,
     minimizable: false,
@@ -2565,6 +2567,7 @@ app.on('ready', async () => {
   ) {
     appLock = new AppLock({
       userDataPath,
+      osAuth: appLockOsAuth,
       createLockWindow,
       loadLockWindow,
       shouldPostponeIdleLock: () => preventDisplaySleepService.isEnabled(),

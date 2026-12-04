@@ -7,11 +7,12 @@ import type { AppLockApiType } from './types.std.ts';
 
 const AppLock: AppLockApiType = {
   getState: () => ipcRenderer.invoke('app-lock:get-state'),
-  unlock: pin => ipcRenderer.invoke('app-lock:unlock', pin),
-  setup: (pin, timeoutMinutes) =>
-    ipcRenderer.invoke('app-lock:setup', pin, timeoutMinutes),
-  change: (currentPin, newPin, timeoutMinutes) =>
-    ipcRenderer.invoke('app-lock:change', currentPin, newPin, timeoutMinutes),
+  unlock: secret => ipcRenderer.invoke('app-lock:unlock', secret),
+  unlockWithOsAuth: message => ipcRenderer.invoke('app-lock:os-auth', message),
+  setup: settings => ipcRenderer.invoke('app-lock:setup', settings),
+  change: (currentSecret, settings) =>
+    ipcRenderer.invoke('app-lock:change', currentSecret, settings),
+  resize: height => ipcRenderer.invoke('app-lock:resize', height),
 };
 
 contextBridge.exposeInMainWorld('AppLock', AppLock);
