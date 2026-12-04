@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import '../sandboxedInit.dom.ts';
+import { APP_LOCK_ICON_IDS } from './icons.std.ts';
+import type { AppLockIconIdType } from './icons.std.ts';
 import type {
   AppLockApiType,
   AppLockResultType,
@@ -17,6 +19,7 @@ declare global {
 }
 
 type ByKindType = Readonly<Record<AppLockSecretKindType, string>>;
+type ByIconType = Readonly<Record<AppLockIconIdType, string>>;
 
 // These strings live here rather than in _locales so that the fork stays
 // easy to rebase onto upstream.
@@ -63,6 +66,31 @@ const STRINGS = {
     } satisfies ByKindType,
     osAuthUnavailable: 'Windows Hello is not available on this computer.',
     timeout: 'Lock after minutes of inactivity (0 = never)',
+    iconTitle: 'Choose an icon',
+    iconDescriptionSetup:
+      'It is used for the window, the taskbar and the system tray. You can ' +
+      'change it later from the lock settings.',
+    iconDescription: {
+      pin: 'Enter your PIN and choose the new icon.',
+      password: 'Enter your password and choose the new icon.',
+    } satisfies ByKindType,
+    iconHint: 'Windows shortcuts can take a while to show the new icon.',
+    iconLink: 'Change icon…',
+    iconNames: {
+      bars: 'Bar chart',
+      trend: 'Trend',
+      donut: 'Pie chart',
+      coin: 'Coin',
+      wallet: 'Wallet',
+      calculator: 'Calculator',
+      bank: 'Bank',
+      card: 'Card',
+      sheet: 'Spreadsheet',
+      safe: 'Safe',
+      receipt: 'Receipt',
+      briefcase: 'Briefcase',
+    } satisfies ByIconType,
+    continue: 'Continue',
     unlock: 'Unlock',
     save: 'Save',
     showSettings: 'Lock settings',
@@ -132,6 +160,32 @@ const STRINGS = {
     } satisfies ByKindType,
     osAuthUnavailable: 'Windows Hello no está disponible en este equipo.',
     timeout: 'Bloquear tras minutos de inactividad (0 = nunca)',
+    iconTitle: 'Elige un icono',
+    iconDescriptionSetup:
+      'Se usa en la ventana, la barra de tareas y la bandeja del sistema. ' +
+      'Puedes cambiarlo más adelante desde los ajustes de bloqueo.',
+    iconDescription: {
+      pin: 'Introduce tu PIN y elige el icono nuevo.',
+      password: 'Introduce tu contraseña y elige el icono nuevo.',
+    } satisfies ByKindType,
+    iconHint:
+      'Los accesos directos de Windows pueden tardar en mostrar el icono nuevo.',
+    iconLink: 'Cambiar icono…',
+    iconNames: {
+      bars: 'Gráfico de barras',
+      trend: 'Tendencia',
+      donut: 'Gráfico circular',
+      coin: 'Moneda',
+      wallet: 'Cartera',
+      calculator: 'Calculadora',
+      bank: 'Banco',
+      card: 'Tarjeta',
+      sheet: 'Hoja de cálculo',
+      safe: 'Caja fuerte',
+      receipt: 'Recibo',
+      briefcase: 'Maletín',
+    } satisfies ByIconType,
+    continue: 'Continuar',
     unlock: 'Desbloquear',
     save: 'Guardar',
     showSettings: 'Ajustes de bloqueo',
@@ -192,6 +246,9 @@ const osAuthRow = byId('os-auth-row');
 const osAuthCheckbox = byId<HTMLInputElement>('os-auth-enabled');
 const timeoutRow = byId('timeout-row');
 const timeoutInput = byId<HTMLInputElement>('timeout');
+const iconLink = byId<HTMLButtonElement>('icon-link');
+const iconGrid = byId('icon-grid');
+const iconHint = byId('icon-hint');
 const messageBox = byId('message');
 const toggleButton = byId<HTMLButtonElement>('toggle');
 const submitButton = byId<HTMLButtonElement>('submit');
@@ -201,8 +258,11 @@ byId('os-auth-label').textContent = t.osAuthLabel;
 byId('os-auth-hint').textContent = t.osAuthHint;
 byId('timeout-label').textContent = t.timeout;
 osAuthButton.textContent = t.useOsAuth;
+iconLink.textContent = t.iconLink;
+iconHint.textContent = t.iconHint;
 
-type ViewType = 'setup' | 'unlock' | 'change';
+// 'icon' follows 'setup' as its second step, and is reachable from 'change'
+type ViewType = 'setup' | 'unlock' | 'change' | 'icon';
 
 let state: AppLockStateType = {
   mode: 'unlock',
@@ -212,8 +272,12 @@ let state: AppLockStateType = {
   minLength: { pin: 4, password: 8 },
   osAuthAvailable: false,
   osAuthEnabled: false,
+  iconId: 'bars',
 };
 let view: ViewType = 'unlock';
+// Right after setting up, the icon is picked without entering the secret
+let iconAfterSetup = false;
+let selectedIcon: AppLockIconIdType = state.iconId;
 // The kind picked for the new secret in the setup and settings views
 let selectedKind: AppLockSecretKindType = 'pin';
 let busy = false;
@@ -230,23 +294,58 @@ function setInputMode(input: HTMLInputElement, kind: AppLockSecretKindType) {
   input.inputMode = kind === 'pin' ? 'numeric' : 'text';
 }
 
+const iconOptions = new Map<AppLockIconIdType, HTMLButtonElement>();
+
+function addIconOption(id: AppLockIconIdType): void {
+  const option = document.createElement('button');
+  option.type = 'button';
+  option.setAttribute('role', 'radio');
+  option.setAttribute('aria-label', t.iconNames[id]);
+  option.title = t.iconNames[id];
+
+  const image = document.createElement('img');
+  image.src = `images/applock-icons/${id}/app-256.png`;
+  image.alt = '';
+  option.append(image);
+
+  option.addEventListener('click', () => {
+    selectedIcon = id;
+    render();
+  });
+  iconOptions.set(id, option);
+  iconGrid.append(option);
+}
+APP_LOCK_ICON_IDS.forEach(addIconOption);
+
+function needsCurrentSecret(): boolean {
+  return (
+    view === 'unlock' ||
+    view === 'change' ||
+    (view === 'icon' && !iconAfterSetup)
+  );
+}
+
 function render(): void {
-  const isEditing = view !== 'unlock';
+  const isEditing = view === 'setup' || view === 'change';
 
   title.textContent = t[`${view}Title`];
   if (view === 'setup') {
     description.textContent = t.setupDescription;
   } else if (view === 'unlock') {
     description.textContent = t.unlockDescription[state.secretKind];
-  } else {
+  } else if (view === 'change') {
     description.textContent = t.changeDescription[state.secretKind];
+  } else if (iconAfterSetup) {
+    description.textContent = t.iconDescriptionSetup;
+  } else {
+    description.textContent = t.iconDescription[state.secretKind];
   }
 
-  currentRow.hidden = view === 'setup';
+  currentRow.hidden = !needsCurrentSecret();
   currentLabel.textContent =
-    view === 'change'
-      ? t.currentSecret[state.secretKind]
-      : t.secret[state.secretKind];
+    view === 'unlock'
+      ? t.secret[state.secretKind]
+      : t.currentSecret[state.secretKind];
   setInputMode(currentInput, state.secretKind);
 
   osAuthButton.hidden = !canUseOsAuth();
@@ -274,18 +373,32 @@ function render(): void {
     !isEditing || !(state.osAuthAvailable || state.osAuthEnabled);
 
   timeoutRow.hidden = !isEditing;
+  iconLink.hidden = view !== 'change';
 
-  submitButton.textContent = view === 'unlock' ? t.unlock : t.save;
-  toggleButton.hidden = view === 'setup';
+  iconGrid.hidden = view !== 'icon';
+  iconHint.hidden = view !== 'icon';
+  for (const [id, option] of iconOptions) {
+    option.setAttribute('aria-checked', String(id === selectedIcon));
+  }
+
+  if (view === 'unlock') {
+    submitButton.textContent = t.unlock;
+  } else if (view === 'icon' && iconAfterSetup) {
+    submitButton.textContent = t.continue;
+  } else {
+    submitButton.textContent = t.save;
+  }
+  // Setting up only moves forward
+  toggleButton.hidden = view === 'setup' || (view === 'icon' && iconAfterSetup);
   toggleButton.textContent =
-    view === 'change' ? t.hideSettings : t.showSettings;
+    view === 'unlock' ? t.showSettings : t.hideSettings;
 
   updateDisabled();
 }
 
 function updateDisabled(): void {
-  // Setting up is never throttled; everything else checks the current secret
-  const throttled = view !== 'setup' && retryAt > Date.now();
+  // Only what checks the current secret is throttled
+  const throttled = needsCurrentSecret() && retryAt > Date.now();
   submitButton.disabled = busy || throttled;
   osAuthButton.disabled = osAuthBusy;
 }
@@ -364,6 +477,12 @@ async function submit(): Promise<AppLockResultType | undefined> {
   if (view === 'unlock') {
     return window.AppLock.unlock(currentInput.value);
   }
+  if (view === 'icon') {
+    return window.AppLock.setIcon(
+      selectedIcon,
+      iconAfterSetup ? '' : currentInput.value
+    );
+  }
 
   const timeoutMinutes = readTimeout();
   if (timeoutMinutes == null) {
@@ -400,10 +519,26 @@ async function submit(): Promise<AppLockResultType | undefined> {
     timeoutMinutes,
     osAuth: !osAuthRow.hidden && osAuthCheckbox.checked,
   };
-  if (view === 'setup') {
-    return window.AppLock.setup(settings);
+  if (view === 'change') {
+    return window.AppLock.change(currentInput.value, settings);
   }
-  return window.AppLock.change(currentInput.value, settings);
+
+  const result = await window.AppLock.setup(settings);
+  if (result.ok) {
+    // The lock is in place; the same window now offers the icons
+    state = {
+      ...state,
+      mode: 'unlock',
+      secretKind: settings.secretKind,
+      timeoutMinutes: settings.timeoutMinutes,
+      osAuthEnabled: settings.osAuth,
+    };
+    iconAfterSetup = true;
+    selectedIcon = state.iconId;
+    view = 'icon';
+    render();
+  }
+  return result;
 }
 
 // The secret stays usable while the OS dialog is open, so this neither sets
@@ -476,16 +611,26 @@ function resetEditFields(): void {
   confirmInput.value = '';
   osAuthCheckbox.checked = state.osAuthEnabled;
   timeoutInput.value = String(state.timeoutMinutes);
+  selectedIcon = state.iconId;
 }
 
-toggleButton.addEventListener('click', () => {
-  view = view === 'change' ? 'unlock' : 'change';
+function showView(next: ViewType): void {
+  view = next;
   resetEditFields();
   if (retryAt <= Date.now()) {
     showMessage('');
   }
   render();
   currentInput.focus();
+}
+
+toggleButton.addEventListener('click', () => {
+  // 'unlock' opens the settings; the icons go back to them
+  showView(view === 'change' ? 'unlock' : 'change');
+});
+
+iconLink.addEventListener('click', () => {
+  showView('icon');
 });
 
 // Keeps the window as tall as the page, whichever view is showing

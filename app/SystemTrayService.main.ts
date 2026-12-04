@@ -19,6 +19,13 @@ export type SystemTrayServiceOptionsType = Readonly<{
   createTrayInstance?: (icon: NativeImage) => Tray;
 }>;
 
+// Fork-only: lets the app lock swap the tray icons and tooltip. `iconDir`
+// holds tray-<size>.png and tray-<size>-alert.png for 16, 32 and 48 pixels.
+export type SystemTrayAppearanceType = Readonly<{
+  iconDir: string;
+  toolTip: string;
+}>;
+
 /**
  * A class that manages an [Electron `Tray` instance][0]. It's responsible for creating
  * and destroying a `Tray`, and listening to the associated `BrowserWindow`'s visibility
@@ -33,6 +40,7 @@ export class SystemTrayService {
   #isEnabled = false;
   #isQuitting = false;
   #unreadCount = 0;
+  #customToolTip: string | undefined;
   readonly #createTrayInstance: (icon: NativeImage) => Tray;
 
   constructor({ i18n, createTrayInstance }: SystemTrayServiceOptionsType) {
@@ -86,6 +94,22 @@ export class SystemTrayService {
 
     log.info(`System tray service: ${isEnabled ? 'enabling' : 'disabling'}`);
     this.#isEnabled = isEnabled;
+
+    this.#render();
+  }
+
+  /**
+   * Fork-only: replace the tray icons and tooltip, updating the tray if it's
+   * visible.
+   */
+  setCustomAppearance({ iconDir, toolTip }: SystemTrayAppearanceType): void {
+    log.info('System tray service: setting custom appearance');
+    customIconDir = iconDir;
+    TrayIconCache.clear();
+    defaultIcon = undefined;
+
+    this.#customToolTip = toolTip;
+    this.#tray?.setToolTip(toolTip);
 
     this.#render();
   }
@@ -231,7 +255,7 @@ export class SystemTrayService {
       }
     });
 
-    result.setToolTip(this.#i18n('icu:signalDesktop'));
+    result.setToolTip(this.#customToolTip ?? this.#i18n('icu:signalDesktop'));
 
     return result;
   }
@@ -270,7 +294,20 @@ function getVariantForScaleFactor(scaleFactor: number) {
   return match ?? Variant.Size32;
 }
 
+// Fork-only: see SystemTrayService#setCustomAppearance
+let customIconDir: string | undefined;
+const MAX_CUSTOM_ICON_SIZE = 48;
+
 function getTrayIconImagePath(size: number, unreadCount: number): string {
+  if (customIconDir != null) {
+    // Custom sets only tell "some unread" apart from "none"
+    const suffix = unreadCount === 0 ? '' : '-alert';
+    return join(
+      customIconDir,
+      `tray-${Math.min(size, MAX_CUSTOM_ICON_SIZE)}${suffix}.png`
+    );
+  }
+
   let dirName: string;
   let fileName: string;
 
@@ -316,18 +353,25 @@ function getIcon(unreadCount: number) {
     // We choose the best icon based on the highest display scale factor.
     const scaleFactor = getDisplaysMaxScaleFactor();
     const variant = getVariantForScaleFactor(scaleFactor);
-    const iconPath = getTrayIconImagePath(variant.size, unreadCount);
+    const size =
+      customIconDir != null
+        ? Math.min(variant.size, MAX_CUSTOM_ICON_SIZE)
+        : variant.size;
+    const iconPath = getTrayIconImagePath(size, unreadCount);
     const buffer = readFileSync(iconPath);
     image = nativeImage.createFromBuffer(buffer, {
       scaleFactor: 1.0, // Must be 1.0 for Linux
-      width: variant.size,
-      height: variant.size,
+      width: size,
+      height: size,
     });
   } else {
     // Windows/macOS: Responsive tray icons
     image = nativeImage.createEmpty();
 
     for (const variant of Variants) {
+      if (customIconDir != null && variant.size > MAX_CUSTOM_ICON_SIZE) {
+        continue;
+      }
       const iconPath = getTrayIconImagePath(variant.size, unreadCount);
       const buffer = readFileSync(iconPath);
       image.addRepresentation({

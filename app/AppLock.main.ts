@@ -10,6 +10,9 @@
 // session locks or suspends, after a period of system inactivity, and on
 // demand.
 //
+// The lock window is also where the user picks which icon set the app wears
+// (window, taskbar and tray).
+//
 // Note: this is an access gate for the UI, not encryption. The message
 // database on disk is protected exactly as in upstream Signal Desktop.
 
@@ -21,6 +24,11 @@ import { join } from 'node:path';
 
 import { createLogger } from '../ts/logging/log.std.ts';
 import * as Errors from '../ts/types/errors.std.ts';
+import {
+  DEFAULT_APP_LOCK_ICON_ID,
+  isAppLockIconId,
+} from '../ts/windows/applock/icons.std.ts';
+import type { AppLockIconIdType } from '../ts/windows/applock/icons.std.ts';
 import type {
   AppLockResultType,
   AppLockSecretKindType,
@@ -58,6 +66,7 @@ type StoredConfigType = {
   secretKind: AppLockSecretKindType;
   // Whether OS verification is accepted in place of the secret
   osAuth: boolean;
+  iconId: AppLockIconIdType;
   // 0 disables the inactivity lock
   timeoutMinutes: number;
   failedAttempts: number;
@@ -81,6 +90,8 @@ export type AppLockOptionsType = Readonly<{
   shouldPostponeIdleLock: () => boolean;
   // Called when the lock window is dismissed without unlocking
   onLockWindowDismissed: () => void;
+  // Called when the user picks a different icon set
+  onIconChanged: (iconId: AppLockIconIdType) => void;
 }>;
 
 function derive(
@@ -157,6 +168,9 @@ export class AppLock {
   #lockWindow: BrowserWindow | undefined;
   #lockWindowPromise: Promise<void> | undefined;
   #showMainOnUnlock = false;
+  // The lock window in which the lock was just set up. Until it closes, it
+  // may pick the icon without entering the new secret again.
+  #freshSetupWindow: BrowserWindow | undefined;
   #busy = false;
   #osAuthInProgress = false;
   // Bumped on every lock, so a slow OS verification can't unlock a later one
@@ -191,6 +205,13 @@ export class AppLock {
         return this.#exclusive(() => this.#change(currentSecret, settings));
       }
     );
+    ipcMain.handle(
+      'app-lock:set-icon',
+      (event, iconId: unknown, currentSecret: unknown) => {
+        this.#assertSender(event);
+        return this.#exclusive(() => this.#setIcon(iconId, currentSecret));
+      }
+    );
     ipcMain.handle('app-lock:resize', (event, height: unknown) => {
       this.#assertSender(event);
       this.#resizeLockWindow(height);
@@ -204,6 +225,10 @@ export class AppLock {
 
   isLocked(): boolean {
     return this.#locked;
+  }
+
+  getIconId(): AppLockIconIdType {
+    return this.#config?.iconId ?? DEFAULT_APP_LOCK_ICON_ID;
   }
 
   // Routes every attempt to show the main window through the lock.
@@ -417,6 +442,7 @@ export class AppLock {
       minLength: MIN_LENGTH,
       osAuthAvailable,
       osAuthEnabled: config?.osAuth ?? false,
+      iconId: this.getIconId(),
     };
   }
 
@@ -563,6 +589,42 @@ export class AppLock {
     log.info(
       `configured (${settings.secretKind}, OS verification: ${settings.osAuth})`
     );
+    // The window stays open for the icon to be picked; #setIcon unlocks.
+    this.#freshSetupWindow = this.#lockWindow;
+    return { ok: true };
+  }
+
+  async #setIcon(
+    iconId: unknown,
+    currentSecret: unknown
+  ): Promise<AppLockResultType> {
+    if (!this.#config) {
+      return { ok: false, reason: 'not-configured', retryAfterMs: 0 };
+    }
+    if (!isAppLockIconId(iconId)) {
+      return { ok: false, reason: 'invalid', retryAfterMs: 0 };
+    }
+
+    const isFreshSetup =
+      this.#lockWindow != null && this.#freshSetupWindow === this.#lockWindow;
+    if (!isFreshSetup) {
+      const result = await this.#verify(currentSecret);
+      if (!result.ok) {
+        return result;
+      }
+    }
+
+    // Re-read: #verify may have reset the failed-attempt counters
+    const config = this.#config;
+    if (config.iconId !== iconId) {
+      this.#save({ ...config, iconId });
+      log.info(`icon changed to ${iconId}`);
+      try {
+        this.#options.onIconChanged(iconId);
+      } catch (error) {
+        log.error('failed to apply icon', Errors.toLogFormat(error));
+      }
+    }
     this.#finishUnlock();
     return { ok: true };
   }
@@ -630,6 +692,7 @@ export class AppLock {
       hash: hash.toString('base64'),
       secretKind: settings.secretKind,
       osAuth: settings.osAuth,
+      iconId: this.getIconId(),
       timeoutMinutes: settings.timeoutMinutes,
       failedAttempts: 0,
       retryNotBefore: 0,
@@ -639,6 +702,7 @@ export class AppLock {
   #finishUnlock(): void {
     log.info('unlocked');
     this.#locked = false;
+    this.#freshSetupWindow = undefined;
     this.#closeLockWindow();
 
     const shouldShow = this.#showMainOnUnlock;
@@ -675,6 +739,7 @@ export class AppLock {
       hash,
       secretKind,
       osAuth,
+      iconId,
       timeoutMinutes,
       failedAttempts,
       retryNotBefore,
@@ -688,6 +753,7 @@ export class AppLock {
       // Files written before kinds existed only ever held a "PIN"
       secretKind: isSecretKind(secretKind) ? secretKind : 'pin',
       osAuth: osAuth === true,
+      iconId: isAppLockIconId(iconId) ? iconId : DEFAULT_APP_LOCK_ICON_ID,
       timeoutMinutes:
         normalizeTimeout(timeoutMinutes) ?? DEFAULT_TIMEOUT_MINUTES,
       failedAttempts:

@@ -143,6 +143,8 @@
         cursor: default;
       }
       #submit {
+        /* Stays on the right when it is the only action */
+        margin-inline-start: auto;
         padding: 8px 20px;
         border: none;
         border-radius: 8px;
@@ -157,6 +159,29 @@
         background: none;
         color: var(--lock-fg);
       }
+      #icon-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+        justify-items: center;
+      }
+      #icon-grid button {
+        padding: 5px;
+        border: 2px solid transparent;
+        border-radius: 16px;
+        background: none;
+        line-height: 0;
+      }
+      #icon-grid img {
+        display: block;
+        width: 56px;
+        height: 56px;
+      }
+      #icon-grid button[aria-checked='true'] {
+        border-color: var(--lock-accent);
+        background: var(--lock-field);
+      }
+      #icon-link,
       #toggle {
         padding: 4px 0;
         border: none;
@@ -211,6 +236,11 @@
         <span id="timeout-label"></span>
         <input id="timeout" type="number" min="0" max="1440" step="1" />
       </label>
+
+      <button id="icon-link" type="button" hidden></button>
+
+      <div id="icon-grid" role="radiogroup" hidden></div>
+      <span id="icon-hint" class="hint" hidden></span>
 
       <div id="message" role="alert"></div>
       <div class="actions">

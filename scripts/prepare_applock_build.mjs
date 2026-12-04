@@ -7,8 +7,9 @@ import packageJson from '../package.json' with { type: 'json' };
 import productionConfig from '../config/production.json' with { type: 'json' };
 
 // Prepares a personal, unofficial build of this fork (see app/AppLock.main.ts):
-//   - gives it its own name and app id, so it installs side by side with the
-//     official app, keeps its own data directory, and doesn't use Signal's name
+//   - gives it its own name, app id and icon, so it installs side by side
+//     with the official app, keeps its own data directory, and doesn't use
+//     Signal's name or logo
 //   - removes Signal's code signing certificate (we don't have it)
 //   - turns off auto-updates, which would replace the fork with the official app
 //
@@ -17,31 +18,36 @@ import productionConfig from '../config/production.json' with { type: 'json' };
 
 const NAME_PATH = 'name';
 const PRODUCTION_NAME = 'signal-desktop';
-const APPLOCK_NAME = 'cerrojo-desktop';
+const APPLOCK_NAME = 'finances-desktop';
 
 const PRODUCT_NAME_PATH = 'productName';
 const PRODUCTION_PRODUCT_NAME = 'Signal';
-const APPLOCK_PRODUCT_NAME = 'Cerrojo';
+const APPLOCK_PRODUCT_NAME = 'Finances';
 
 const APP_ID_PATH = 'build.appId';
 const PRODUCTION_APP_ID = 'org.whispersystems.signal-desktop';
-const APPLOCK_APP_ID = 'local.cerrojo.desktop';
+const APPLOCK_APP_ID = 'local.finances.desktop';
 
 const STARTUP_WM_CLASS_PATH = 'build.linux.desktop.entry.StartupWMClass';
 const PRODUCTION_WM_CLASS = 'signal';
-const APPLOCK_WM_CLASS = 'cerrojo';
+const APPLOCK_WM_CLASS = 'finances';
 
 const DESKTOP_NAME_PATH = 'desktopName';
 const PRODUCTION_DESKTOP_NAME = 'signal.desktop';
-const APPLOCK_DESKTOP_NAME = 'cerrojo.desktop';
+const APPLOCK_DESKTOP_NAME = 'finances.desktop';
 
 const EXECUTABLE_NAME_PATH = 'build.linux.executableName';
 const PRODUCTION_EXECUTABLE_NAME = 'signal-desktop';
-const APPLOCK_EXECUTABLE_NAME = 'cerrojo-desktop';
+const APPLOCK_EXECUTABLE_NAME = 'finances-desktop';
 
 const AUTHOR_NAME_PATH = 'author.name';
 const PRODUCTION_AUTHOR_NAME = 'Signal Messenger, LLC';
 const APPLOCK_AUTHOR_NAME = 'Unofficial personal build';
+
+// The executable, the installer and new shortcuts get the default icon of the
+// app lock's icon picker; see ts/windows/applock/icons.std.ts
+const DEFAULT_ICON_PATH = './images/applock-icons/bars/app.ico';
+const WIN_ICON_PATH = './build/icons/win/icon.ico';
 
 const WIN_SIGNING_PATHS = [
   'build.win.signtoolOptions.certificateSubjectName',
@@ -95,6 +101,9 @@ _.set(productionConfig, 'updatesEnabled', false);
 
 console.log('prepare_applock_build: updating package.json');
 fs.writeFileSync('./package.json', JSON.stringify(packageJson, null, '  '));
+
+console.log('prepare_applock_build: replacing the Windows icon');
+fs.copyFileSync(DEFAULT_ICON_PATH, WIN_ICON_PATH);
 
 console.log('prepare_applock_build: updating config/production.json');
 fs.writeFileSync(

@@ -4,6 +4,7 @@
 import { join, normalize, extname, dirname, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as os from 'node:os';
+import { existsSync } from 'node:fs';
 import fsExtra from 'fs-extra';
 import { randomBytes } from 'node:crypto';
 import { createParser } from 'dashdash';
@@ -77,6 +78,7 @@ import * as userConfig from './user_config.main.ts';
 import * as attachments from './attachments.node.ts';
 import { AppLock } from './AppLock.main.ts';
 import { appLockOsAuth } from './AppLockOsAuth.node.ts';
+import type { AppLockIconIdType } from '../ts/windows/applock/icons.std.ts';
 import * as attachmentChannel from './attachment_channel.main.ts';
 import * as bounce from '../ts/services/bounce.main.ts';
 import * as updater from '../ts/updater/index.main.ts';
@@ -1420,6 +1422,81 @@ async function showScreenShareWindow(sourceName: string | undefined) {
 }
 
 let aboutWindow: BrowserWindow | undefined;
+function getAppLockIconDir(iconId: AppLockIconIdType): string {
+  return join(rootDir, 'images', 'applock-icons', iconId);
+}
+
+// Points the Start menu, desktop and taskbar shortcuts at the chosen icon.
+// The installer creates them with the icon of the executable.
+function updateWindowsShortcutIcons(iconId: AppLockIconIdType): void {
+  // Shortcuts need a real file, so this one is kept out of the asar archive
+  const icon = join(getAppLockIconDir(iconId), 'app.ico').replace(
+    /app\.asar(?=[\\/])/,
+    'app.asar.unpacked'
+  );
+  const fileName = `${app.getName()}.lnk`;
+  const appData = app.getPath('appData');
+  const shortcuts = [
+    join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', fileName),
+    join(app.getPath('desktop'), fileName),
+    join(
+      appData,
+      'Microsoft',
+      'Internet Explorer',
+      'Quick Launch',
+      'User Pinned',
+      'TaskBar',
+      fileName
+    ),
+  ];
+
+  for (const shortcut of shortcuts) {
+    try {
+      if (!existsSync(shortcut)) {
+        continue;
+      }
+      const { target, icon: currentIcon } = shell.readShortcutLink(shortcut);
+      if (currentIcon === icon) {
+        continue;
+      }
+      const updated = shell.writeShortcutLink(shortcut, 'update', {
+        target,
+        icon,
+        iconIndex: 0,
+      });
+      log.info(`app lock icon: shortcut ${fileName} updated=${updated}`);
+    } catch (error) {
+      log.warn(
+        'app lock icon: failed to update a shortcut',
+        Errors.toLogFormat(error)
+      );
+    }
+  }
+}
+
+// Makes the windows, the tray and (on Windows) the shortcuts wear the icon
+// set the user picked in the lock window.
+function applyAppLockIcon(iconId: AppLockIconIdType): void {
+  log.info(`app lock icon: applying ${iconId}`);
+  const iconDir = getAppLockIconDir(iconId);
+
+  if (!OS.isMacOS()) {
+    windowIcon = join(iconDir, OS.isWindows() ? 'app.ico' : 'app-256.png');
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.setIcon(windowIcon);
+    }
+  }
+
+  systemTrayService?.setCustomAppearance({
+    iconDir,
+    toolTip: app.getName(),
+  });
+
+  if (OS.isWindows()) {
+    updateWindowsShortcutIcons(iconId);
+  }
+}
+
 async function createLockWindow(): Promise<BrowserWindow> {
   const lockWindow = new BrowserWindow({
     // The page asks for the height it needs once it has rendered
@@ -2572,7 +2649,9 @@ app.on('ready', async () => {
       loadLockWindow,
       shouldPostponeIdleLock: () => preventDisplaySleepService.isEnabled(),
       onLockWindowDismissed: () => drop(onLockWindowDismissed()),
+      onIconChanged: applyAppLockIcon,
     });
+    applyAppLockIcon(appLock.getIconId());
   }
 
   // Run window preloading in parallel with database initialization.
@@ -2608,6 +2687,12 @@ app.on('ready', async () => {
   systemTrayService = new SystemTrayService({
     i18n: getResolvedMessagesLocale().i18n,
   });
+  if (appLock) {
+    systemTrayService.setCustomAppearance({
+      iconDir: getAppLockIconDir(appLock.getIconId()),
+      toolTip: app.getName(),
+    });
+  }
   systemTrayService.setMainWindow(mainWindow);
   systemTrayService.setEnabled(
     shouldMinimizeToSystemTray(await systemTraySettingCache.get())

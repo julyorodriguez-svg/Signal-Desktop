@@ -503,7 +503,8 @@
         "nsis"
       ],
       "asarUnpack": [
-        "build/icons/win/icon.ico"
+        "build/icons/win/icon.ico",
+        "images/applock-icons/*/app.ico"
       ]
     },
     "nsis": {

@@ -1,6 +1,8 @@
 // Copyright 2026 Signal Messenger, LLC
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { AppLockIconIdType } from './icons.std.ts';
+
 // 'pin' is digits only; 'password' is free text with a longer minimum.
 export type AppLockSecretKindType = 'pin' | 'password';
 
@@ -13,6 +15,7 @@ export type AppLockStateType = Readonly<{
   // Whether the OS can verify the user right now (Windows Hello)
   osAuthAvailable: boolean;
   osAuthEnabled: boolean;
+  iconId: AppLockIconIdType;
 }>;
 
 export type AppLockResultType = Readonly<
@@ -47,6 +50,12 @@ export type AppLockApiType = Readonly<{
   change: (
     currentSecret: string,
     settings: AppLockSettingsType
+  ) => Promise<AppLockResultType>;
+  // Picks the icon set and unlocks. `currentSecret` is not checked right
+  // after `setup` succeeded in the same window.
+  setIcon: (
+    iconId: AppLockIconIdType,
+    currentSecret: string
   ) => Promise<AppLockResultType>;
   // Asks for the window to be made as tall as the page content
   resize: (height: number) => Promise<void>;

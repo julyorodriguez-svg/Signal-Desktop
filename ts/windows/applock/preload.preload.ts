@@ -12,6 +12,8 @@ const AppLock: AppLockApiType = {
   setup: settings => ipcRenderer.invoke('app-lock:setup', settings),
   change: (currentSecret, settings) =>
     ipcRenderer.invoke('app-lock:change', currentSecret, settings),
+  setIcon: (iconId, currentSecret) =>
+    ipcRenderer.invoke('app-lock:set-icon', iconId, currentSecret),
   resize: height => ipcRenderer.invoke('app-lock:resize', height),
 };
 
