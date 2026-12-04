@@ -1536,12 +1536,14 @@ async function loadLockWindow(lockWindow: BrowserWindow): Promise<void> {
   await safeLoadURL(lockWindow, prepareFileUrl([rootDir, 'app_lock.html']));
 }
 
+async function hasAppLockTrayIcon(): Promise<boolean> {
+  return shouldMinimizeToSystemTray(await systemTraySettingCache.get());
+}
+
 async function onLockWindowDismissed(): Promise<void> {
   // Without a tray icon there would be no way to get back to the app, so
   // dismissing the lock window behaves like closing the main window.
-  const usingTrayIcon = shouldMinimizeToSystemTray(
-    await systemTraySettingCache.get()
-  );
+  const usingTrayIcon = await hasAppLockTrayIcon();
   if (!usingTrayIcon && !OS.isMacOS()) {
     app.quit();
   }
@@ -2650,6 +2652,7 @@ app.on('ready', async () => {
       createLockWindow,
       loadLockWindow,
       shouldPostponeIdleLock: () => preventDisplaySleepService.isEnabled(),
+      hasTrayIcon: hasAppLockTrayIcon,
       onLockWindowDismissed: () => drop(onLockWindowDismissed()),
       onIconChanged: applyAppLockIcon,
     });

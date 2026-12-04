@@ -111,6 +111,9 @@ export type AppLockOptionsType = Readonly<{
   loadLockWindow: (window: BrowserWindow) => Promise<void>;
   // When true (for example during a call) the inactivity lock is postponed
   shouldPostponeIdleLock: () => boolean;
+  // With a tray icon, locking just leaves the app in the tray: the lock
+  // window only shows when the user comes back to the app
+  hasTrayIcon: () => Promise<boolean>;
   // Called when the lock window is dismissed without unlocking
   onLockWindowDismissed: () => void;
   // Called when the user picks a different icon set
@@ -402,8 +405,27 @@ export class AppLock {
     }
 
     if (showLockWindow && wasVisible) {
-      this.#showLockWindow({ inactive: true });
+      void this.#showLockWindowUnlessInTray();
     }
+  }
+
+  async #showLockWindowUnlessInTray(): Promise<void> {
+    let hasTrayIcon = false;
+    try {
+      hasTrayIcon = await this.#options.hasTrayIcon();
+    } catch (error) {
+      log.warn('failed to check for the tray icon', Errors.toLogFormat(error));
+    }
+    if (!this.#locked || this.#lockWindow || this.#lockWindowPromise) {
+      return;
+    }
+    if (hasTrayIcon) {
+      // Opening the app from the tray will ask to unlock
+      this.#showMainOnUnlock = false;
+      return;
+    }
+    // Without a tray icon the lock window is the only way back
+    this.#showLockWindow({ inactive: true });
   }
 
   // The app counts as in use while one of its windows has the focus and the
