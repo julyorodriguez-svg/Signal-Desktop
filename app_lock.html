@@ -1,0 +1,158 @@
+<!-- Copyright 2026 Signal Messenger, LLC -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+
+<!doctype html>
+<html>
+  <head>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none';
+            frame-src 'none';
+            form-action 'none';
+            font-src 'self' asset:;
+            img-src 'self' blob: data:;
+            media-src 'self' blob:;
+            object-src 'none';
+            script-src 'self';
+            style-src 'self' 'unsafe-inline';"
+    />
+    <link href="stylesheets/manifest.css" rel="stylesheet" type="text/css" />
+    <style>
+      html,
+      body {
+        height: 100%;
+        overflow: hidden;
+      }
+      body {
+        --lock-bg: #ffffff;
+        --lock-fg: #1b1b1d;
+        --lock-muted: #5e5e66;
+        --lock-field: #f1f1f4;
+        --lock-border: #c6c6cc;
+        --lock-accent: #2c6bed;
+        --lock-error: #c62828;
+        margin: 0;
+        background: var(--lock-bg);
+        color: var(--lock-fg);
+        font-family: Inter, 'Segoe UI', system-ui, sans-serif;
+        font-size: 14px;
+        user-select: none;
+      }
+      body.dark-theme {
+        --lock-bg: #1b1b1d;
+        --lock-fg: #f1f1f4;
+        --lock-muted: #a9a9b2;
+        --lock-field: #2e2e33;
+        --lock-border: #4a4a52;
+        --lock-accent: #5a8cf5;
+        --lock-error: #ff7b72;
+      }
+      #lock {
+        box-sizing: border-box;
+        height: 100%;
+        padding: 28px 32px 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 600;
+      }
+      p {
+        margin: 0;
+        color: var(--lock-muted);
+        line-height: 1.4;
+      }
+      label {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 12px;
+        color: var(--lock-muted);
+      }
+      input {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 8px 10px;
+        border: 1px solid var(--lock-border);
+        border-radius: 8px;
+        background: var(--lock-field);
+        color: var(--lock-fg);
+        font: inherit;
+      }
+      input:focus-visible,
+      button:focus-visible {
+        outline: 2px solid var(--lock-accent);
+        outline-offset: 1px;
+      }
+      #error {
+        min-height: 20px;
+        color: var(--lock-error);
+      }
+      .actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-top: auto;
+      }
+      button {
+        font: inherit;
+        cursor: pointer;
+      }
+      #submit {
+        padding: 8px 20px;
+        border: none;
+        border-radius: 8px;
+        background: var(--lock-accent);
+        color: #ffffff;
+        font-weight: 600;
+      }
+      #submit:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      #toggle {
+        padding: 4px 0;
+        border: none;
+        background: none;
+        color: var(--lock-accent);
+        text-align: start;
+        white-space: nowrap;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <form id="lock" autocomplete="off">
+      <h1 id="title"></h1>
+      <p id="description"></p>
+      <label id="pin-row">
+        <span id="pin-label"></span>
+        <input id="pin" type="password" maxlength="128" />
+      </label>
+      <label id="new-pin-row" hidden>
+        <span id="new-pin-label"></span>
+        <input id="new-pin" type="password" maxlength="128" />
+      </label>
+      <label id="confirm-row" hidden>
+        <span id="confirm-label"></span>
+        <input id="confirm" type="password" maxlength="128" />
+      </label>
+      <label id="timeout-row" hidden>
+        <span id="timeout-label"></span>
+        <input id="timeout" type="number" min="0" max="1440" step="1" />
+      </label>
+      <div id="error" role="alert"></div>
+      <div class="actions">
+        <button id="toggle" type="button" hidden></button>
+        <button id="submit" type="submit"></button>
+      </div>
+    </form>
+    <script type="module" src="bundles/dom/applock.js"></script>
+  </body>
+</html>

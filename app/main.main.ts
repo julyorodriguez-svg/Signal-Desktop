@@ -75,6 +75,7 @@ import * as userConfig from './user_config.main.ts';
 // We generally want to pull in our own modules after this point, after the user
 //   data directory has been set.
 import * as attachments from './attachments.node.ts';
+import { AppLock } from './AppLock.main.ts';
 import * as attachmentChannel from './attachment_channel.main.ts';
 import * as bounce from '../ts/services/bounce.main.ts';
 import * as updater from '../ts/updater/index.main.ts';
@@ -181,6 +182,9 @@ const activeWindows = new Set<BrowserWindow>();
 function getMainWindow() {
   return mainWindow;
 }
+
+// Fork-only: PIN lock in front of the main window. See AppLock.main.ts.
+let appLock: AppLock | undefined;
 
 const development =
   getEnvironment() === Environment.Development ||
@@ -780,6 +784,7 @@ async function createWindow() {
 
   // Create the browser window.
   mainWindow = new BrowserWindow(windowOptions);
+  appLock?.attachMainWindow(mainWindow);
 
   mainWindow.webContents.on('preload-error', (_event, _preloadPath, error) => {
     log.error(Errors.toLogFormat(error));
@@ -1414,6 +1419,53 @@ async function showScreenShareWindow(sourceName: string | undefined) {
 }
 
 let aboutWindow: BrowserWindow | undefined;
+async function createLockWindow(): Promise<BrowserWindow> {
+  const lockWindow = new BrowserWindow({
+    width: 400,
+    height: 440,
+    useContentSize: true,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    title: app.getName(),
+    titleBarStyle: nonMainTitleBarStyle,
+    autoHideMenuBar: true,
+    backgroundColor: await getBackgroundColor(),
+    show: false,
+    icon: windowIcon,
+    webPreferences: {
+      ...defaultWebPrefs,
+      devTools: false,
+      nodeIntegration: false,
+      nodeIntegrationInWorker: false,
+      sandbox: true,
+      contextIsolation: true,
+      preload: join(rootDir, 'bundles', 'preload', 'applock.js'),
+    },
+  });
+  lockWindow.removeMenu();
+
+  await handleCommonWindowEvents(lockWindow);
+
+  return lockWindow;
+}
+
+async function loadLockWindow(lockWindow: BrowserWindow): Promise<void> {
+  await safeLoadURL(lockWindow, prepareFileUrl([rootDir, 'app_lock.html']));
+}
+
+async function onLockWindowDismissed(): Promise<void> {
+  // Without a tray icon there would be no way to get back to the app, so
+  // dismissing the lock window behaves like closing the main window.
+  const usingTrayIcon = shouldMinimizeToSystemTray(
+    await systemTraySettingCache.get()
+  );
+  if (!usingTrayIcon && !OS.isMacOS()) {
+    app.quit();
+  }
+}
+
 async function showAbout() {
   if (aboutWindow) {
     aboutWindow.show();
@@ -2506,6 +2558,20 @@ app.on('ready', async () => {
 
   appStartInitialSpellcheckSetting = await getSpellCheckSetting();
 
+  if (
+    !isTestEnvironment(getEnvironment()) &&
+    !ciMode &&
+    !process.env.GENERATE_PRELOAD_CACHE
+  ) {
+    appLock = new AppLock({
+      userDataPath,
+      createLockWindow,
+      loadLockWindow,
+      shouldPostponeIdleLock: () => preventDisplaySleepService.isEnabled(),
+      onLockWindowDismissed: () => drop(onLockWindowDismissed()),
+    });
+  }
+
   // Run window preloading in parallel with database initialization.
   await createWindow();
 
@@ -2604,6 +2670,19 @@ function setupMenu(options?: Partial<CreateTemplateOptionsType>) {
     menuOptions,
     getResolvedMessagesLocale().i18n
   );
+  if (appLock) {
+    // Not shown in the custom title bar menu on Windows, but the accelerator
+    // still works there.
+    const lockItem: MenuItemConstructorOptions = {
+      label: 'Lock',
+      accelerator: 'CmdOrCtrl+Shift+L',
+      click: () => appLock?.lock('manual'),
+    };
+    const firstMenu = template[0];
+    if (firstMenu && Array.isArray(firstMenu.submenu)) {
+      firstMenu.submenu.unshift(lockItem, { type: 'separator' });
+    }
+  }
   const menu = Menu.buildFromTemplate(template);
   Menu.setApplicationMenu(menu);
 

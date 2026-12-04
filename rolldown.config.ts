@@ -44,6 +44,7 @@ const isProd = process.argv.some(arg => arg === '--minify');
 const sandboxPreload = {
   // Preload
   'preload/about': 'ts/windows/about/preload.preload.ts',
+  'preload/applock': 'ts/windows/applock/preload.preload.ts',
   'preload/calldiagnostic': 'ts/windows/calldiagnostic/preload.preload.ts',
   'preload/debuglog': 'ts/windows/debuglog/preload.preload.ts',
   'preload/pdf': 'ts/windows/pdf/preload.preload.ts',
@@ -54,6 +55,7 @@ const sandboxPreload = {
 
 const sandboxDOM = {
   'dom/about': 'ts/windows/about/app.dom.tsx',
+  'dom/applock': 'ts/windows/applock/start.dom.ts',
   'dom/calldiagnostic': 'ts/windows/calldiagnostic/app.dom.tsx',
   'dom/debuglog': 'ts/windows/debuglog/app.dom.tsx',
   'dom/loading': 'ts/windows/loading/start.dom.ts',
