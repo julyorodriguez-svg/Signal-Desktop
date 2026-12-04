@@ -6,6 +6,11 @@ import type { AppLockIconIdType } from './icons.std.ts';
 // 'pin' is digits only; 'password' is free text with a longer minimum.
 export type AppLockSecretKindType = 'pin' | 'password';
 
+// Face unlock is hidden for now: nothing in the lock window offers it and
+// the main process refuses it. A face registered earlier stays saved but
+// unused. Set to true to bring the feature back.
+export const APP_LOCK_FACE_ENABLED = false;
+
 // The recognition models the lock window runs on the camera image
 export const APP_LOCK_FACE_NETS = [
   'tiny_face_detector',

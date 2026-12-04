@@ -35,8 +35,10 @@ jobs:
       - name: Prepare app lock build
         run: pnpm run prepare-applock-build
 
-      - name: Copy face recognition models
-        run: pnpm run copy-applock-face-models
+      # Face unlock is hidden for now (APP_LOCK_FACE_ENABLED); bring this step
+      # back together with it.
+      # - name: Copy face recognition models
+      #   run: pnpm run copy-applock-face-models
 
       - name: Run generate
         run: pnpm run generate

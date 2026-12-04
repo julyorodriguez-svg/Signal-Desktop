@@ -42,6 +42,7 @@ import {
 import type { AppLockIconIdType } from '../ts/windows/applock/icons.std.ts';
 import {
   APP_LOCK_FACE_DESCRIPTOR_LENGTH,
+  APP_LOCK_FACE_ENABLED,
   APP_LOCK_FACE_MAX_SAMPLES,
   APP_LOCK_FACE_MIN_SAMPLES,
   APP_LOCK_FACE_NETS,
@@ -253,10 +254,12 @@ export class AppLock {
     this.#options = options;
     this.#configPath = join(options.userDataPath, CONFIG_FILE_NAME);
     this.#config = this.#load();
-    this.#faceAvailable = APP_LOCK_FACE_NETS.every(net =>
-      existsSync(getFaceManifestPath(options.faceModelDir, net))
-    );
-    if (!this.#faceAvailable) {
+    this.#faceAvailable =
+      APP_LOCK_FACE_ENABLED &&
+      APP_LOCK_FACE_NETS.every(net =>
+        existsSync(getFaceManifestPath(options.faceModelDir, net))
+      );
+    if (APP_LOCK_FACE_ENABLED && !this.#faceAvailable) {
       log.warn('face recognition models not found; face unlock is off');
     }
 
@@ -550,7 +553,9 @@ export class AppLock {
   }
 
   #isFaceEnrolled(): boolean {
-    return (this.#config?.faceDescriptors.length ?? 0) > 0;
+    return (
+      APP_LOCK_FACE_ENABLED && (this.#config?.faceDescriptors.length ?? 0) > 0
+    );
   }
 
   #getRetryAfterMs(): number {
@@ -734,7 +739,10 @@ export class AppLock {
     if (!faceDescriptors) {
       return { ok: false, reason: 'invalid', retryAfterMs: 0 };
     }
-    if (faceDescriptors.length > 0 && !this.#faceAvailable) {
+    if (
+      !APP_LOCK_FACE_ENABLED ||
+      (faceDescriptors.length > 0 && !this.#faceAvailable)
+    ) {
       return { ok: false, reason: 'face-unavailable', retryAfterMs: 0 };
     }
 
