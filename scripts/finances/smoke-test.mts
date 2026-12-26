@@ -6,7 +6,7 @@
 // for CI: the app uses its normal data directory and registers its protocols.
 
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { _electron as electron, type Page } from 'playwright';
 import packageJson from '../../package.json' with { type: 'json' };
@@ -18,9 +18,15 @@ if (!process.env.CI) {
 const TIMEOUT = 60_000;
 const PIN = '135790';
 
-const directory = join('release', 'win-unpacked');
+// Shown in the summary of the run, without having to open its log
+process.on('uncaughtExceptionMonitor', error => {
+  console.log(`::error::${error.message.replaceAll('\n', '%0A')}`);
+});
+
+// Absolute: Windows would look for a relative executable inside of `cwd`
+const directory = resolve('release', 'win-unpacked');
 const app = await electron.launch({
-  executablePath: join(directory, `${packageJson.productName}.exe`),
+  executablePath: resolve(directory, `${packageJson.productName}.exe`),
   cwd: directory,
   locale: 'en',
   timeout: TIMEOUT,
