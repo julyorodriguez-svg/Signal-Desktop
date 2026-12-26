@@ -6,8 +6,10 @@
 // for CI: the app uses its normal data directory and registers its protocols.
 
 import assert from 'node:assert/strict';
+import { copyFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { flipFuses, FuseV1Options, FuseVersion } from '@electron/fuses';
 import { _electron as electron, type Page } from 'playwright';
 import packageJson from '../../package.json' with { type: 'json' };
 
@@ -25,8 +27,22 @@ process.on('uncaughtExceptionMonitor', error => {
 
 // Absolute: Windows would look for a relative executable inside of `cwd`
 const directory = resolve('release', 'win-unpacked');
+
+// Playwright needs --inspect, which is disabled in the app because it would
+// allow anyone to skip the lock. It is only enabled in this copy, which is not
+// published: the installer is already built.
+const executablePath = resolve(directory, 'smoke-test.exe');
+copyFileSync(
+  resolve(directory, `${packageJson.productName}.exe`),
+  executablePath
+);
+await flipFuses(executablePath, {
+  version: FuseVersion.V1,
+  [FuseV1Options.EnableNodeCliInspectArguments]: true,
+});
+
 const app = await electron.launch({
-  executablePath: resolve(directory, `${packageJson.productName}.exe`),
+  executablePath,
   cwd: directory,
   locale: 'en',
   timeout: TIMEOUT,
