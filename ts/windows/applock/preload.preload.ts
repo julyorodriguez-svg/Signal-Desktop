@@ -17,7 +17,7 @@ const AppLock: AppLockApiType = {
   change: settings => ipcRenderer.invoke('app-lock:change', settings),
   setFace: descriptors => ipcRenderer.invoke('app-lock:set-face', descriptors),
   setIcon: iconId => ipcRenderer.invoke('app-lock:set-icon', iconId),
-  resize: height => ipcRenderer.invoke('app-lock:resize', height),
+  resize: (height, wide) => ipcRenderer.invoke('app-lock:resize', height, wide),
 };
 
 contextBridge.exposeInMainWorld('AppLock', AppLock);

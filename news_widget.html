@@ -1,0 +1,286 @@
+<!-- Copyright 2026 Signal Messenger, LLC -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+
+<!doctype html>
+<html>
+  <head>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none';
+            frame-src 'none';
+            form-action 'none';
+            font-src 'self' asset:;
+            img-src blob:;
+            object-src 'none';
+            script-src 'self';
+            style-src 'self' 'unsafe-inline';"
+    />
+    <link href="stylesheets/manifest.css" rel="stylesheet" type="text/css" />
+    <style>
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        --news-bg: #ffffff;
+        --news-fg: #1b1b1d;
+        --news-muted: #5e5e66;
+        --news-hover: #f1f1f4;
+        --news-border: #c6c6cc;
+        --news-line: #e4e4e8;
+        --news-accent: #2c6bed;
+        box-sizing: border-box;
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        border: 1px solid var(--news-border);
+        background: var(--news-bg);
+        color: var(--news-fg);
+        font-family: Inter, 'Segoe UI', system-ui, sans-serif;
+        font-size: 13px;
+        line-height: 17px;
+        user-select: none;
+      }
+      body.dark-theme {
+        --news-bg: #1b1b1d;
+        --news-fg: #f1f1f4;
+        --news-muted: #a9a9b2;
+        --news-hover: #2e2e33;
+        --news-border: #4a4a52;
+        --news-line: #2e2e33;
+        --news-accent: #5a8cf5;
+      }
+      header,
+      footer {
+        flex: none;
+        box-sizing: border-box;
+        height: 42px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 8px 0 12px;
+      }
+      header {
+        border-bottom: 1px solid var(--news-line);
+      }
+      footer {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        padding: 0 8px;
+        border-top: 1px solid var(--news-line);
+      }
+      h1 {
+        flex: 1;
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        border: none;
+        background: none;
+        cursor: pointer;
+      }
+      button:focus-visible {
+        outline: 2px solid var(--news-accent);
+        outline-offset: -2px;
+      }
+      .tool {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 28px;
+        min-width: 28px;
+        padding: 0 6px;
+        border-radius: 6px;
+        color: var(--news-muted);
+      }
+      .tool:hover:not(:disabled) {
+        background: var(--news-hover);
+        color: var(--news-fg);
+      }
+      .tool:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      svg {
+        width: 16px;
+        height: 16px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.75;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      #status {
+        font-size: 11px;
+        color: var(--news-muted);
+      }
+      main {
+        flex: 1;
+        min-height: 0;
+        position: relative;
+        overflow: hidden;
+      }
+      #track {
+        display: flex;
+        height: 100%;
+        transition: transform 220ms ease-out;
+      }
+      .page {
+        flex: none;
+        width: 100%;
+        height: 100%;
+        display: grid;
+        grid-template-rows: repeat(4, minmax(0, 1fr));
+      }
+      .item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        padding: 0 12px;
+        text-align: start;
+      }
+      .item:hover {
+        background: var(--news-hover);
+      }
+      .thumb {
+        flex: none;
+        width: 52px;
+        height: 52px;
+        overflow: hidden;
+        border-radius: 8px;
+        background: color-mix(in srgb, var(--topic) 25%, var(--news-bg));
+      }
+      .thumb img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      .text {
+        min-width: 0;
+      }
+      .meta {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 11px;
+        line-height: 15px;
+        color: var(--news-muted);
+      }
+      .topic {
+        font-weight: 600;
+        color: color-mix(in srgb, var(--topic) 70%, var(--news-fg));
+      }
+      .title {
+        display: -webkit-box;
+        overflow: hidden;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+      }
+      #empty {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 32px;
+        text-align: center;
+        color: var(--news-muted);
+      }
+      #pager {
+        grid-column: 2;
+        display: flex;
+        align-items: center;
+        gap: 2px;
+      }
+      #dots {
+        display: flex;
+      }
+      #dots button {
+        padding: 10px 3px;
+      }
+      #dots button::before {
+        content: '';
+        display: block;
+        width: 7px;
+        height: 7px;
+        border-radius: 4px;
+        background: var(--news-border);
+        transition: width 150ms ease-out;
+      }
+      #dots button[aria-current='true']::before {
+        width: 18px;
+        background: var(--news-accent);
+      }
+      #quit {
+        grid-column: 3;
+        justify-self: end;
+      }
+      #refresh.refreshing svg {
+        animation: spin 1s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #track,
+        #dots button::before {
+          transition: none;
+        }
+        #refresh.refreshing svg {
+          animation: none;
+        }
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1 id="heading"></h1>
+      <span id="status" role="status"></span>
+      <button id="refresh" class="tool" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4" />
+          <path d="M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4" />
+        </svg>
+      </button>
+    </header>
+    <main>
+      <div id="track"></div>
+      <div id="empty" hidden></div>
+    </main>
+    <footer>
+      <div id="pager">
+        <button id="previous" class="tool" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m15 6-6 6 6 6" />
+          </svg>
+        </button>
+        <div id="dots"></div>
+        <button id="next" class="tool" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m9 6 6 6-6 6" />
+          </svg>
+        </button>
+      </div>
+      <button id="quit" class="tool" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 4v8M7.5 6.6a7.5 7.5 0 1 0 9 0" />
+        </svg>
+        <span id="quit-label"></span>
+      </button>
+    </footer>
+    <script type="module" src="bundles/dom/news.js"></script>
+  </body>
+</html>

@@ -77,6 +77,7 @@ import * as userConfig from './user_config.main.ts';
 //   data directory has been set.
 import * as attachments from './attachments.node.ts';
 import { AppLock } from './AppLock.main.ts';
+import { NewsWidget } from './NewsWidget.main.ts';
 import { allowCameraFor } from './permissions.std.ts';
 import type { AppLockIconIdType } from '../ts/windows/applock/icons.std.ts';
 import * as attachmentChannel from './attachment_channel.main.ts';
@@ -188,6 +189,8 @@ function getMainWindow() {
 
 // Fork-only: PIN lock in front of the main window. See AppLock.main.ts.
 let appLock: AppLock | undefined;
+// Fork-only: news next to the tray icon. See NewsWidget.main.ts.
+let newsWidget: NewsWidget | undefined;
 
 const development =
   getEnvironment() === Environment.Development ||
@@ -1536,6 +1539,51 @@ async function loadLockWindow(lockWindow: BrowserWindow): Promise<void> {
   await safeLoadURL(lockWindow, prepareFileUrl([rootDir, 'app_lock.html']));
 }
 
+async function createNewsWindow(): Promise<BrowserWindow> {
+  const newsWindow = new BrowserWindow({
+    width: 340,
+    height: 388,
+    frame: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    title: app.getName(),
+    backgroundColor: await getBackgroundColor(),
+    show: false,
+    icon: windowIcon,
+    webPreferences: {
+      ...defaultWebPrefs,
+      devTools: false,
+      nodeIntegration: false,
+      nodeIntegrationInWorker: false,
+      sandbox: true,
+      contextIsolation: true,
+      preload: join(rootDir, 'bundles', 'preload', 'news.js'),
+    },
+  });
+  newsWindow.removeMenu();
+
+  await handleCommonWindowEvents(newsWindow);
+
+  return newsWindow;
+}
+
+async function loadNewsWindow(newsWindow: BrowserWindow): Promise<void> {
+  await safeLoadURL(newsWindow, prepareFileUrl([rootDir, 'news_widget.html']));
+}
+
+function updateTrayRightClick(): void {
+  const widget = newsWidget;
+  systemTrayService?.setRightClickHandler(
+    widget?.getSettings().enabled
+      ? iconBounds => widget.toggle(iconBounds)
+      : undefined
+  );
+}
+
 async function hasAppLockTrayIcon(): Promise<boolean> {
   return shouldMinimizeToSystemTray(await systemTraySettingCache.get());
 }
@@ -2646,6 +2694,14 @@ app.on('ready', async () => {
     !ciMode &&
     !process.env.GENERATE_PRELOAD_CACHE
   ) {
+    const widget = new NewsWidget({
+      userDataPath,
+      createWindow: createNewsWindow,
+      loadWindow: loadNewsWindow,
+      onEnabledChanged: updateTrayRightClick,
+      quit: () => app.quit(),
+    });
+    newsWidget = widget;
     appLock = new AppLock({
       userDataPath,
       faceModelDir: join(rootDir, 'applock-face-models'),
@@ -2655,6 +2711,9 @@ app.on('ready', async () => {
       hasTrayIcon: hasAppLockTrayIcon,
       onLockWindowDismissed: () => drop(onLockWindowDismissed()),
       onIconChanged: applyAppLockIcon,
+      getNewsSettings: () => widget.getSettings(),
+      onNewsSettingsChanged: settings => widget.setSettings(settings),
+      isNewsWindow: window => widget.isWidgetWindow(window),
     });
     applyAppLockIcon(appLock.getIconId());
   }
@@ -2698,6 +2757,7 @@ app.on('ready', async () => {
       toolTip: app.getName(),
     });
   }
+  updateTrayRightClick();
   systemTrayService.setMainWindow(mainWindow);
   systemTrayService.setEnabled(
     shouldMinimizeToSystemTray(await systemTraySettingCache.get())

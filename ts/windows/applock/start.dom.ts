@@ -2,6 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import '../sandboxedInit.dom.ts';
+import { getNewsTopicNames, NEWS_TOPIC_COLORS } from '../news/strings.std.ts';
+import {
+  DEFAULT_NEWS_SETTINGS,
+  NEWS_MAX_TOPICS,
+  NEWS_REFRESH_MINUTES,
+  NEWS_TOPIC_IDS,
+} from '../news/types.std.ts';
+import type { NewsTopicIdType } from '../news/types.std.ts';
 import { APP_LOCK_ICON_IDS } from './icons.std.ts';
 import type { AppLockIconIdType } from './icons.std.ts';
 import { APP_LOCK_FACE_MAX_SAMPLES } from './types.std.ts';
@@ -120,6 +128,15 @@ const STRINGS = {
       receipt: 'Receipt',
       briefcase: 'Briefcase',
     } satisfies ByIconType,
+    newsTitle: 'News widget',
+    newsDescription: 'It opens with a right click on the tray icon.',
+    newsEnabled: 'Show the news widget',
+    newsTopics: (count: number, max: number) => `Topics: ${count} of ${max}`,
+    newsTopicsFull: (max: number) =>
+      `You can pick up to ${max} topics. Remove one first.`,
+    newsNoTopics: 'Pick at least one topic for the news widget.',
+    newsRefresh: 'Update every',
+    newsMinutes: (minutes: number) => `${minutes} minutes`,
     continue: 'Continue',
     unlock: 'Unlock',
     save: 'Save',
@@ -247,6 +264,15 @@ const STRINGS = {
       receipt: 'Recibo',
       briefcase: 'Maletín',
     } satisfies ByIconType,
+    newsTitle: 'Widget de noticias',
+    newsDescription: 'Se abre con el botón derecho en el icono de la bandeja.',
+    newsEnabled: 'Mostrar el widget de noticias',
+    newsTopics: (count: number, max: number) => `Temáticas: ${count} de ${max}`,
+    newsTopicsFull: (max: number) =>
+      `Puedes elegir hasta ${max} temáticas. Quita una antes.`,
+    newsNoTopics: 'Elige al menos una temática para el widget de noticias.',
+    newsRefresh: 'Actualizar cada',
+    newsMinutes: (minutes: number) => `${minutes} minutos`,
     continue: 'Continuar',
     unlock: 'Desbloquear',
     save: 'Guardar',
@@ -317,6 +343,11 @@ const timeoutInput = byId<HTMLInputElement>('timeout');
 const iconLink = byId<HTMLButtonElement>('icon-link');
 const iconGrid = byId('icon-grid');
 const iconHint = byId('icon-hint');
+const newsColumn = byId('news-column');
+const newsEnabledInput = byId<HTMLInputElement>('news-enabled');
+const newsTopicsLabel = byId('news-topics-label');
+const newsTopicsGroup = byId('news-topics');
+const newsRefreshSelect = byId<HTMLSelectElement>('news-refresh');
 const messageBox = byId('message');
 const toggleButton = byId<HTMLButtonElement>('toggle');
 const submitButton = byId<HTMLButtonElement>('submit');
@@ -330,6 +361,10 @@ faceRemoveButton.textContent = t.faceRemove;
 byId('timeout-label').textContent = t.timeout;
 iconLink.textContent = t.iconLink;
 iconHint.textContent = t.iconHint;
+byId('news-title').textContent = t.newsTitle;
+byId('news-description').textContent = t.newsDescription;
+byId('news-enabled-label').textContent = t.newsEnabled;
+byId('news-refresh-label').textContent = t.newsRefresh;
 
 // 'face' and 'icon' follow 'setup' as its next steps, and are reachable from
 // 'change'
@@ -346,12 +381,14 @@ let state: AppLockStateType = {
   faceEnrolled: false,
   faceLocked: false,
   iconId: 'bars',
+  news: DEFAULT_NEWS_SETTINGS,
 };
 let view: ViewType = 'unlock';
 // Right after setting up, the face is registered and the icon is picked
 // without entering the secret
 let afterSetup = false;
 let selectedIcon: AppLockIconIdType = state.iconId;
+let selectedTopics: ReadonlyArray<NewsTopicIdType> = state.news.topics;
 // The kind picked for the new secret in the setup and settings views
 let selectedKind: AppLockSecretKindType = 'pin';
 let busy = false;
@@ -410,6 +447,35 @@ function addIconOption(id: AppLockIconIdType): void {
   iconGrid.append(option);
 }
 APP_LOCK_ICON_IDS.forEach(addIconOption);
+
+const topicNames = getNewsTopicNames(locale);
+const topicOptions = new Map<NewsTopicIdType, HTMLButtonElement>();
+
+function addTopicOption(id: NewsTopicIdType): void {
+  const option = document.createElement('button');
+  option.type = 'button';
+  option.textContent = topicNames[id];
+  option.style.setProperty('--topic', NEWS_TOPIC_COLORS[id]);
+  option.addEventListener('click', () => {
+    if (selectedTopics.includes(id)) {
+      selectedTopics = selectedTopics.filter(topic => topic !== id);
+    } else if (selectedTopics.length >= NEWS_MAX_TOPICS) {
+      showMessage(t.newsTopicsFull(NEWS_MAX_TOPICS));
+      return;
+    } else {
+      selectedTopics = [...selectedTopics, id];
+    }
+    showMessage('');
+    render();
+  });
+  topicOptions.set(id, option);
+  newsTopicsGroup.append(option);
+}
+NEWS_TOPIC_IDS.forEach(addTopicOption);
+
+for (const minutes of NEWS_REFRESH_MINUTES) {
+  newsRefreshSelect.append(new Option(t.newsMinutes(minutes), String(minutes)));
+}
 
 function needsCurrentSecret(): boolean {
   return view === 'unlock' || view === 'auth';
@@ -493,6 +559,17 @@ function render(): void {
     option.setAttribute('aria-checked', String(id === selectedIcon));
   }
 
+  newsColumn.hidden = view !== 'change';
+  newsTopicsLabel.textContent = t.newsTopics(
+    selectedTopics.length,
+    NEWS_MAX_TOPICS
+  );
+  newsRefreshSelect.disabled = !newsEnabledInput.checked;
+  for (const [id, option] of topicOptions) {
+    option.setAttribute('aria-pressed', String(selectedTopics.includes(id)));
+    option.disabled = !newsEnabledInput.checked;
+  }
+
   if (view === 'unlock') {
     submitButton.textContent = t.unlock;
   } else if (afterSetup) {
@@ -506,6 +583,9 @@ function render(): void {
     view === 'unlock' ? t.showSettings : t.hideSettings;
 
   updateDisabled();
+  // Switching to two columns may not change the height, which is what the
+  // observer looks at
+  void fitWindow();
 }
 
 function updateDisabled(): void {
@@ -647,7 +727,19 @@ async function submit(): Promise<AppLockResultType | undefined> {
     timeoutMinutes,
   };
   if (view === 'change') {
-    return window.AppLock.change(settings);
+    // The widget needs a topic even if it is off, to turn it on later
+    if (newsEnabledInput.checked && selectedTopics.length === 0) {
+      showMessage(t.newsNoTopics);
+      return undefined;
+    }
+    return window.AppLock.change({
+      ...settings,
+      news: {
+        enabled: newsEnabledInput.checked,
+        topics: selectedTopics.length > 0 ? selectedTopics : state.news.topics,
+        refreshMinutes: Number(newsRefreshSelect.value),
+      },
+    });
   }
 
   const result = await window.AppLock.setup(settings);
@@ -882,6 +974,7 @@ function onKindChange(): void {
 }
 kindPinInput.addEventListener('change', onKindChange);
 kindPasswordInput.addEventListener('change', onKindChange);
+newsEnabledInput.addEventListener('change', render);
 
 function resetEditFields(): void {
   selectedKind = state.secretKind;
@@ -891,6 +984,9 @@ function resetEditFields(): void {
   faceRemoval = false;
   timeoutInput.value = String(state.timeoutMinutes);
   selectedIcon = state.iconId;
+  newsEnabledInput.checked = state.news.enabled;
+  newsRefreshSelect.value = String(state.news.refreshMinutes);
+  selectedTopics = state.news.topics;
 }
 
 function showView(next: ViewType): void {
@@ -929,7 +1025,10 @@ faceLink.addEventListener('click', () => {
 // Keeps the window as tall as the page, whichever view is showing
 async function fitWindow(): Promise<void> {
   try {
-    await window.AppLock.resize(Math.ceil(form.getBoundingClientRect().height));
+    await window.AppLock.resize(
+      Math.ceil(form.getBoundingClientRect().height),
+      view === 'change'
+    );
   } catch {
     // The page scrolls if the window can't be resized
   }

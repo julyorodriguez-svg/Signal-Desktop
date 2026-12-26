@@ -26,6 +26,7 @@ import {
   BrowserWindow as ElectronBrowserWindow,
   ipcMain,
   powerMonitor,
+  screen,
 } from 'electron';
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
@@ -55,6 +56,8 @@ import type {
   AppLockSettingsType,
   AppLockStateType,
 } from '../ts/windows/applock/types.std.ts';
+import { parseNewsSettings } from '../ts/windows/news/types.std.ts';
+import type { NewsSettingsType } from '../ts/windows/news/types.std.ts';
 
 const log = createLogger('AppLock');
 
@@ -72,6 +75,9 @@ const FACE_MATCH_DISTANCE = 0.48;
 const FACE_MATCHES_NEEDED = 2;
 // Descriptors of other faces accepted before only the secret unlocks
 const MAX_FACE_FAILURES = 12;
+// The settings show two columns; see .columns in app_lock.html
+const LOCK_WINDOW_WIDTH = 400;
+const WIDE_LOCK_WINDOW_WIDTH = 784;
 const MIN_LOCK_WINDOW_HEIGHT = 200;
 const MAX_LOCK_WINDOW_HEIGHT = 800;
 const DEFAULT_TIMEOUT_MINUTES = 5;
@@ -118,6 +124,11 @@ export type AppLockOptionsType = Readonly<{
   onLockWindowDismissed: () => void;
   // Called when the user picks a different icon set
   onIconChanged: (iconId: AppLockIconIdType) => void;
+  // The settings of the news widget are changed in the lock window too
+  getNewsSettings: () => NewsSettingsType;
+  onNewsSettingsChanged: (settings: NewsSettingsType) => void;
+  // Reading the news does not count as using the app
+  isNewsWindow: (window: BrowserWindow) => boolean;
 }>;
 
 function derive(
@@ -306,10 +317,13 @@ export class AppLock {
       this.#assertSender(event);
       return this.#exclusive(() => this.#setIcon(iconId));
     });
-    ipcMain.handle('app-lock:resize', (event, height: unknown) => {
-      this.#assertSender(event);
-      this.#resizeLockWindow(height);
-    });
+    ipcMain.handle(
+      'app-lock:resize',
+      (event, height: unknown, wide: unknown) => {
+        this.#assertSender(event);
+        this.#resizeLockWindow(height, wide === true);
+      }
+    );
 
     powerMonitor.on('lock-screen', () => this.lock('os-lock-screen'));
     powerMonitor.on('suspend', () => this.lock('os-suspend'));
@@ -436,8 +450,10 @@ export class AppLock {
       return;
     }
     const now = Date.now();
+    const focusedWindow = ElectronBrowserWindow.getFocusedWindow();
     const isInUse =
-      ElectronBrowserWindow.getFocusedWindow() != null &&
+      focusedWindow != null &&
+      !this.#options.isNewsWindow(focusedWindow) &&
       powerMonitor.getSystemIdleTime() * 1000 < 2 * IDLE_CHECK_INTERVAL_MS;
     if (isInUse || this.#options.shouldPostponeIdleLock()) {
       this.#lastActiveAt = now;
@@ -516,7 +532,7 @@ export class AppLock {
     }
   }
 
-  #resizeLockWindow(height: unknown): void {
+  #resizeLockWindow(height: unknown, wide: boolean): void {
     const window = this.#lockWindow;
     if (
       !window ||
@@ -526,13 +542,32 @@ export class AppLock {
     ) {
       return;
     }
-    const target = Math.min(
+    const targetHeight = Math.min(
       Math.max(Math.ceil(height), MIN_LOCK_WINDOW_HEIGHT),
       MAX_LOCK_WINDOW_HEIGHT
     );
-    const [width, current] = window.getContentSize();
-    if (width != null && current !== target) {
-      window.setContentSize(width, target);
+    const targetWidth = wide ? WIDE_LOCK_WINDOW_WIDTH : LOCK_WINDOW_WIDTH;
+    const [currentWidth, currentHeight] = window.getContentSize();
+    if (currentWidth === targetWidth && currentHeight === targetHeight) {
+      return;
+    }
+
+    const before = window.getBounds();
+    window.setContentSize(targetWidth, targetHeight);
+    if (currentWidth !== targetWidth) {
+      // Grows and shrinks around its center, without leaving the screen
+      const after = window.getBounds();
+      const { workArea } = screen.getDisplayMatching(before);
+      const clamp = (value: number, min: number, max: number) =>
+        Math.max(min, Math.min(value, max));
+      window.setPosition(
+        clamp(
+          Math.round(before.x + (before.width - after.width) / 2),
+          workArea.x,
+          workArea.x + workArea.width - after.width
+        ),
+        clamp(before.y, workArea.y, workArea.y + workArea.height - after.height)
+      );
     }
   }
 
@@ -571,6 +606,7 @@ export class AppLock {
       faceEnrolled: this.#isFaceEnrolled(),
       faceLocked: (config?.faceFailures ?? 0) >= MAX_FACE_FAILURES,
       iconId: this.getIconId(),
+      news: this.#options.getNewsSettings(),
     };
   }
 
@@ -843,7 +879,10 @@ export class AppLock {
     }
 
     const settings = parseSettings(rawSettings);
-    if (!settings) {
+    const news = parseNewsSettings(
+      (rawSettings as { news?: unknown } | undefined)?.news
+    );
+    if (!settings || !news) {
       return { ok: false, reason: 'invalid', retryAfterMs: 0 };
     }
     const keepSecret = settings.secret === '';
@@ -869,6 +908,11 @@ export class AppLock {
       await this.#setSecret(settings);
     }
     log.info(`settings changed (${settings.secretKind})`);
+    try {
+      this.#options.onNewsSettingsChanged(news);
+    } catch (error) {
+      log.error('failed to save news settings', Errors.toLogFormat(error));
+    }
     this.#finishUnlock();
     return { ok: true };
   }

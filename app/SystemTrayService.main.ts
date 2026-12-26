@@ -1,7 +1,7 @@
 // Copyright 2017 Signal Messenger, LLC
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { BrowserWindow, NativeImage } from 'electron';
+import type { BrowserWindow, NativeImage, Rectangle } from 'electron';
 import { Menu, Tray, app, nativeImage, nativeTheme, screen } from 'electron';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -41,6 +41,7 @@ export class SystemTrayService {
   #isQuitting = false;
   #unreadCount = 0;
   #customToolTip: string | undefined;
+  #onRightClick: ((iconBounds: Rectangle) => void) | undefined;
   readonly #createTrayInstance: (icon: NativeImage) => Tray;
 
   constructor({ i18n, createTrayInstance }: SystemTrayServiceOptionsType) {
@@ -115,6 +116,21 @@ export class SystemTrayService {
   }
 
   /**
+   * Fork-only: handle right clicks on the tray icon instead of showing the
+   * context menu, or go back to the menu with `undefined`. Linux doesn't report
+   * right clicks, so it always has the menu.
+   */
+  setRightClickHandler(
+    handler: ((iconBounds: Rectangle) => void) | undefined
+  ): void {
+    if (os.platform() === 'linux') {
+      return;
+    }
+    this.#onRightClick = handler;
+    this.#render();
+  }
+
+  /**
    * Update the unread count, which updates the tray icon if it's visible.
    */
   setUnreadCount(unreadCount: number): void {
@@ -171,6 +187,12 @@ export class SystemTrayService {
         'System tray service: failed to set preferred image. Falling back...'
       );
       tray.setImage(getDefaultIcon());
+    }
+
+    if (this.#onRightClick) {
+      // The tray only reports right clicks while it has no menu
+      tray.setContextMenu(null);
+      return;
     }
 
     // NOTE: we want to have the show/hide entry available in the tray icon
@@ -253,6 +275,10 @@ export class SystemTrayService {
         browserWindow.show();
         focusAndForceToTop(browserWindow);
       }
+    });
+
+    result.on('right-click', (_event, bounds) => {
+      this.#onRightClick?.(bounds);
     });
 
     result.setToolTip(this.#customToolTip ?? this.#i18n('icu:signalDesktop'));

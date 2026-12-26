@@ -260,4 +260,30 @@ describe('SystemTrayService', function (this: Mocha.Suite) {
 
     sinon.assert.notCalled(createTrayInstance);
   });
+
+  it('hands right clicks over instead of showing the menu, and back', function (this: Mocha.Context) {
+    if (process.platform === 'linux') {
+      this.skip();
+    }
+    const service = newService();
+    service.setEnabled(true);
+    service.setMainWindow(new BrowserWindow({ show: false }));
+    const tray = service._getTray();
+    if (!tray) {
+      throw new Error('Test setup failed: expected a tray');
+    }
+    const setContextMenu = sandbox.spy(tray, 'setContextMenu');
+    const bounds = { x: 1, y: 2, width: 3, height: 4 };
+
+    const handler = sandbox.stub();
+    service.setRightClickHandler(handler);
+    sinon.assert.calledOnceWithExactly(setContextMenu, null);
+    tray.emit('right-click', {}, bounds);
+    sinon.assert.calledOnceWithExactly(handler, bounds);
+
+    service.setRightClickHandler(undefined);
+    assert.isNotNull(setContextMenu.lastCall.args[0]);
+    tray.emit('right-click', {}, bounds);
+    sinon.assert.calledOnce(handler);
+  });
 });

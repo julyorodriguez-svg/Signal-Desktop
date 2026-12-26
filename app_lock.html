@@ -85,6 +85,7 @@
         font: inherit;
       }
       input:focus-visible,
+      select:focus-visible,
       button:focus-visible {
         outline: 2px solid var(--lock-accent);
         outline-offset: 1px;
@@ -118,6 +119,74 @@
         margin-top: 2px;
         font-size: 12px;
         color: var(--lock-muted);
+      }
+      /* Side by side in the settings. The widths are fixed so that the height
+         is right even before the window is resized; see AppLock.main.ts */
+      .columns {
+        display: flex;
+        gap: 48px;
+      }
+      .column {
+        box-sizing: border-box;
+        flex: none;
+        width: 336px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      h2 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 600;
+      }
+      #news-topics {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+      }
+      #news-topics button {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        padding: 7px 8px;
+        border: 1px solid var(--lock-border);
+        border-radius: 8px;
+        background: none;
+        color: var(--lock-fg);
+        font-size: 12px;
+        line-height: 16px;
+        text-align: start;
+        white-space: nowrap;
+      }
+      #news-topics button::before {
+        content: '';
+        flex: none;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: var(--topic);
+      }
+      #news-topics button[aria-pressed='true'] {
+        border-color: var(--lock-accent);
+        background: var(--lock-field);
+        box-shadow: inset 0 0 0 1px var(--lock-accent);
+      }
+      #news-options {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      select {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 8px 10px;
+        border: 1px solid var(--lock-border);
+        border-radius: 8px;
+        background: var(--lock-field);
+        color: var(--lock-fg);
+        font: inherit;
+        font-size: 14px;
       }
       #message {
         min-height: 20px;
@@ -218,58 +287,95 @@
   </head>
   <body>
     <form id="lock" autocomplete="off">
-      <h1 id="title"></h1>
-      <p id="description"></p>
+      <div class="columns">
+        <div class="column">
+          <h1 id="title"></h1>
+          <p id="description"></p>
 
-      <label id="current-row" class="field">
-        <span id="current-label"></span>
-        <input id="current" type="password" maxlength="128" />
-      </label>
-      <div id="face-panel" hidden>
-        <video id="face-video" muted playsinline hidden></video>
-        <span id="face-status" role="status"></span>
+          <label id="current-row" class="field">
+            <span id="current-label"></span>
+            <input id="current" type="password" maxlength="128" />
+          </label>
+          <div id="face-panel" hidden>
+            <video id="face-video" muted playsinline hidden></video>
+            <span id="face-status" role="status"></span>
+          </div>
+          <button id="face-button" type="button" hidden></button>
+          <button id="face-remove" type="button" hidden></button>
+          <span id="face-hint" class="hint" hidden></span>
+
+          <fieldset id="kind-row" hidden>
+            <legend id="kind-legend"></legend>
+            <label class="choice">
+              <input id="kind-pin" type="radio" name="kind" value="pin" />
+              <span id="kind-pin-label"></span>
+            </label>
+            <label class="choice">
+              <input
+                id="kind-password"
+                type="radio"
+                name="kind"
+                value="password"
+              />
+              <span id="kind-password-label"></span>
+            </label>
+          </fieldset>
+          <label id="new-row" class="field" hidden>
+            <span id="new-label"></span>
+            <input id="new" type="password" maxlength="128" />
+          </label>
+          <label id="confirm-row" class="field" hidden>
+            <span id="confirm-label"></span>
+            <input id="confirm" type="password" maxlength="128" />
+          </label>
+          <label id="timeout-row" class="field" hidden>
+            <span id="timeout-label"></span>
+            <input id="timeout" type="number" min="0" max="1440" step="1" />
+          </label>
+
+          <label id="face-setup-row" class="choice" hidden>
+            <input id="face-setup" type="checkbox" />
+            <span>
+              <span id="face-setup-label"></span>
+              <span id="face-setup-hint" class="hint"></span>
+            </span>
+          </label>
+
+          <button id="face-link" type="button" hidden></button>
+          <button id="icon-link" type="button" hidden></button>
+
+          <div id="icon-grid" role="radiogroup" hidden></div>
+          <span id="icon-hint" class="hint" hidden></span>
+        </div>
+
+        <section
+          id="news-column"
+          class="column"
+          aria-labelledby="news-title"
+          hidden
+        >
+          <h2 id="news-title"></h2>
+          <p id="news-description"></p>
+          <label class="choice">
+            <input id="news-enabled" type="checkbox" />
+            <span id="news-enabled-label"></span>
+          </label>
+          <div id="news-options">
+            <div class="field">
+              <span id="news-topics-label" aria-live="polite"></span>
+              <div
+                id="news-topics"
+                role="group"
+                aria-labelledby="news-topics-label"
+              ></div>
+            </div>
+            <label class="field">
+              <span id="news-refresh-label"></span>
+              <select id="news-refresh"></select>
+            </label>
+          </div>
+        </section>
       </div>
-      <button id="face-button" type="button" hidden></button>
-      <button id="face-remove" type="button" hidden></button>
-      <span id="face-hint" class="hint" hidden></span>
-
-      <fieldset id="kind-row" hidden>
-        <legend id="kind-legend"></legend>
-        <label class="choice">
-          <input id="kind-pin" type="radio" name="kind" value="pin" />
-          <span id="kind-pin-label"></span>
-        </label>
-        <label class="choice">
-          <input id="kind-password" type="radio" name="kind" value="password" />
-          <span id="kind-password-label"></span>
-        </label>
-      </fieldset>
-      <label id="new-row" class="field" hidden>
-        <span id="new-label"></span>
-        <input id="new" type="password" maxlength="128" />
-      </label>
-      <label id="confirm-row" class="field" hidden>
-        <span id="confirm-label"></span>
-        <input id="confirm" type="password" maxlength="128" />
-      </label>
-      <label id="timeout-row" class="field" hidden>
-        <span id="timeout-label"></span>
-        <input id="timeout" type="number" min="0" max="1440" step="1" />
-      </label>
-
-      <label id="face-setup-row" class="choice" hidden>
-        <input id="face-setup" type="checkbox" />
-        <span>
-          <span id="face-setup-label"></span>
-          <span id="face-setup-hint" class="hint"></span>
-        </span>
-      </label>
-
-      <button id="face-link" type="button" hidden></button>
-      <button id="icon-link" type="button" hidden></button>
-
-      <div id="icon-grid" role="radiogroup" hidden></div>
-      <span id="icon-hint" class="hint" hidden></span>
 
       <div id="message" role="alert"></div>
       <div class="actions">

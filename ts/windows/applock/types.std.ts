@@ -1,6 +1,7 @@
 // Copyright 2026 Signal Messenger, LLC
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import type { NewsSettingsType } from '../news/types.std.ts';
 import type { AppLockIconIdType } from './icons.std.ts';
 
 // 'pin' is digits only; 'password' is free text with a longer minimum.
@@ -42,6 +43,8 @@ export type AppLockStateType = Readonly<{
   // Too many unknown faces: only the secret unlocks until it is entered
   faceLocked: boolean;
   iconId: AppLockIconIdType;
+  // The news widget of the tray icon; see app/NewsWidget.main.ts
+  news: NewsSettingsType;
 }>;
 
 export type AppLockResultType = Readonly<
@@ -71,6 +74,9 @@ export type AppLockSettingsType = Readonly<{
   timeoutMinutes: number;
 }>;
 
+export type AppLockChangeType = AppLockSettingsType &
+  Readonly<{ news: NewsSettingsType }>;
+
 export type AppLockApiType = Readonly<{
   getState: () => Promise<AppLockStateType>;
   unlock: (secret: string) => Promise<AppLockResultType>;
@@ -85,7 +91,7 @@ export type AppLockApiType = Readonly<{
   openSettings: (secret: string) => Promise<AppLockResultType>;
   closeSettings: () => Promise<void>;
   // Saves the settings and unlocks
-  change: (settings: AppLockSettingsType) => Promise<AppLockResultType>;
+  change: (settings: AppLockChangeType) => Promise<AppLockResultType>;
   // Registers the face, or removes it with `null`. Right after `setup` the
   // window stays open for the icon; from the settings this also unlocks.
   setFace: (
@@ -93,6 +99,7 @@ export type AppLockApiType = Readonly<{
   ) => Promise<AppLockResultType>;
   // Picks the icon set and unlocks
   setIcon: (iconId: AppLockIconIdType) => Promise<AppLockResultType>;
-  // Asks for the window to be made as tall as the page content
-  resize: (height: number) => Promise<void>;
+  // Asks for the window to be made as tall as the page content, and wide
+  // enough for two columns with `wide`
+  resize: (height: number, wide: boolean) => Promise<void>;
 }>;
