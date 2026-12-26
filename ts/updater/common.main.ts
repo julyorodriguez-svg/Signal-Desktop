@@ -66,6 +66,8 @@ const { pathExists } = fsExtra;
 const { throttle } = lodash;
 
 const POLL_INTERVAL = 30 * durations.MINUTE;
+// Fork-only, see #installWhenSilent
+const SILENT_INSTALL_INTERVAL = 5 * durations.MINUTE;
 
 export type JSONVendorSchema = {
   minGlibcVersion?: string;
@@ -157,6 +159,7 @@ export abstract class Updater {
   #restarting = false;
   readonly #canRunSilently: () => Promise<boolean>;
   #autoRetryAttempts = 0;
+  #silentInstallTimer: NodeJS.Timeout | undefined;
   #autoRetryAfter: number | undefined;
 
   // Just a stable randomness that is used for determining the update time. The
@@ -483,6 +486,12 @@ export abstract class Updater {
         await handler();
       } else {
         this.setUpdateListener(handler);
+        if (
+          mode === DownloadMode.Automatic &&
+          updateInfo.vendor?.requireUserConfirmation !== 'true'
+        ) {
+          this.#installWhenSilent(updateFilePath, checkType);
+        }
       }
 
       const mainWindow = this.getMainWindow();
@@ -513,6 +522,29 @@ export abstract class Updater {
       this.markCannotUpdate(error, checkType);
       throw error;
     }
+  }
+
+  // Fork-only: upstream leaves an update that was downloaded with the app in use
+  // to the dialog. This also installs it as soon as the app is in the tray.
+  #installWhenSilent(updateFilePath: string, checkType: CheckType): void {
+    clearInterval(this.#silentInstallTimer);
+    this.#silentInstallTimer = setInterval(async () => {
+      try {
+        if (this.#restarting || !(await this.#canRunSilently())) {
+          return;
+        }
+        clearInterval(this.#silentInstallTimer);
+        this.logger.info('installWhenSilent: the app is in the tray now');
+        const handler = await this.installUpdate(
+          updateFilePath,
+          true,
+          checkType
+        );
+        await handler();
+      } catch (error) {
+        this.logger.error(`installWhenSilent: ${Errors.toLogFormat(error)}`);
+      }
+    }, SILENT_INSTALL_INTERVAL);
   }
 
   async #checkForUpdatesMaybeInstall(checkType: CheckType): Promise<void> {

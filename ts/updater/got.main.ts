@@ -24,6 +24,19 @@ function getCertificateAuthority(): string {
   return config.get('certificateAuthority');
 }
 
+// Fork-only: the updates of the fork are GitHub releases, whose certificates are
+// not issued by Signal's authority. What is downloaded is trusted because of its
+// signature, see `verifySignature`.
+export function isFinancesUpdateHost(url: URL | string | undefined): boolean {
+  if (url == null) {
+    return false;
+  }
+  const { hostname } = new URL(url);
+  return (
+    hostname === 'github.com' || hostname.endsWith('.githubusercontent.com')
+  );
+}
+
 export type { GotOptions };
 
 export async function getGotOptions(): Promise<GotOptions> {
@@ -43,6 +56,17 @@ export async function getGotOptions(): Promise<GotOptions> {
     agent,
     https: {
       certificateAuthority,
+    },
+    hooks: {
+      // Also called for every redirect
+      beforeRequest: [
+        options => {
+          // oxlint-disable-next-line no-param-reassign
+          options.https.certificateAuthority = isFinancesUpdateHost(options.url)
+            ? undefined
+            : certificateAuthority;
+        },
+      ],
     },
     headers: {
       'Cache-Control': 'no-cache',

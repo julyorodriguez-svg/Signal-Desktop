@@ -1,47 +1,215 @@
 # Copyright 2026 Signal Messenger, LLC
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# Fork-only: builds the unsigned Windows installer of the app-lock fork.
-# Download it from the run's "Artifacts" section.
+# Fork-only: keeps the installed app up to date. Every day, and on every push,
+# it takes the latest stable version of Signal, adds the changes of the fork,
+# checks the result, and publishes a signed release that the app installs by
+# itself. See scripts/finances/README.md.
+#
+# Schedules only run from the default branch of the repository.
 
-name: App Lock Windows build
+name: Finances release
 on:
   push:
     branches:
       - applock
+  schedule:
+    - cron: '17 5 * * *'
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: finances-release
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: 24
 
 jobs:
-  windows:
-    name: Windows installer
-    runs-on: windows-latest
-    timeout-minutes: 60
+  plan:
+    name: Look for a new version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write # to keep the schedule enabled
+      contents: read
+    outputs:
+      signal: ${{ steps.plan.outputs.signal }}
+      version: ${{ steps.plan.outputs.version }}
+      fork: ${{ steps.plan.outputs.fork }}
+      failed-key: ${{ steps.failed-key.outputs.key }}
+      build: ${{ steps.plan.outputs.build == 'true' && steps.failed.outputs.cache-hit != 'true' }}
+    steps:
+      # GitHub stops the schedules of repositories without activity for 60 days
+      - name: Keep the schedule enabled
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/applock-build.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: applock
+          persist-credentials: false
+
+      - name: Setup node and pnpm
+        uses: pnpm/setup@fa36a5ef7dcdefc3a7cb25655c122e00cf6e636e # v3.1.2
+        with:
+          install: false
+
+      - name: Compare versions
+        id: plan
+        run: |
+          FORK="$(git rev-parse HEAD)"
+          echo "fork=$FORK" >> "$GITHUB_OUTPUT"
+          export FORK
+          node scripts/finances/plan-release.mts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+
+      # GitHub sends an email for each failure: after one, the schedule waits
+      # three days before trying the same thing again. A push or a manual run
+      # always tries.
+      - name: Name of the failure mark
+        id: failed-key
+        run: echo "key=finances-failed-$SIGNAL-$(git rev-parse HEAD)-$(( $(date +%s) / 259200 ))" >> "$GITHUB_OUTPUT"
+        env:
+          SIGNAL: ${{ steps.plan.outputs.signal }}
+
+      - name: Look for an earlier failure
+        id: failed
+        if: github.event_name == 'schedule' && steps.plan.outputs.build == 'true'
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: finances-failed.txt
+          key: ${{ steps.failed-key.outputs.key }}
+
+      - name: Add the changes of the fork
+        if: steps.plan.outputs.build == 'true' && steps.failed.outputs.cache-hit != 'true'
+        run: |
+          node scripts/finances/update-signal.mts "$SIGNAL"
+          git add -A
+          git diff --cached --binary HEAD > "$RUNNER_TEMP/signal-update.patch"
+        env:
+          SIGNAL: ${{ steps.plan.outputs.signal }}
+
+      - name: Upload the changes
+        if: steps.plan.outputs.build == 'true' && steps.failed.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: source
+          path: ${{ runner.temp }}/signal-update.patch
+          if-no-files-found: error
+
+  # On Linux because one of the optional dependencies has no types on Windows
+  types:
+    name: Check types
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.fork }}
+          persist-credentials: false
+
+      - name: Download the changes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: ${{ runner.temp }}/source
+
+      - name: Move to the new version of Signal
+        run: |
+          patch="$RUNNER_TEMP/source/signal-update.patch"
+          if [ -s "$patch" ]; then git apply --index --whitespace=nowarn "$patch"; fi
+
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          apt-packages: libpulse0
+
+      - name: Run generate
+        run: pnpm run generate
+
+      - name: Check types
+        run: pnpm run check:types
+
+  build:
+    name: Build and check
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Keep line endings
+        run: git config --global core.autocrlf false
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.fork }}
+          persist-credentials: false
+
+      - name: Download the changes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: ${{ runner.temp }}/source
+
+      - name: Move to the new version of Signal
+        shell: bash
+        run: |
+          patch="$RUNNER_TEMP/source/signal-update.patch"
+          # Empty when the branch is already on the latest version
+          if [ -s "$patch" ]; then git apply --index --whitespace=nowarn "$patch"; fi
 
       - name: Setup environment
         uses: ./.github/actions/setup
         with:
           cache-electron-builder: true
 
-      - name: Prepare app lock build
-        run: pnpm run prepare-applock-build
+      - name: Prepare build
+        shell: bash
+        run: |
+          node scripts/finances/prepare-build.mts "$VERSION"
+          # The app expires 90 days after this date; by default it is the one of
+          # the last commit of the fork, which may be old
+          echo "SOURCE_DATE_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
 
       # Face unlock is hidden for now (APP_LOCK_FACE_ENABLED); bring this step
       # back together with it.
       # - name: Copy face recognition models
-      #   run: pnpm run copy-applock-face-models
+      #   run: node scripts/copy-applock-face-models.mjs
 
       - name: Run generate
         run: pnpm run generate
+
+      - name: Run the tests of the fork
+        shell: bash
+        run: |
+          node_modules/.bin/electron-mocha --timeout 10000 --extension ts,mts \
+            --file ts/test-node/setup.dom.ts \
+            scripts/finances/*_test.mts \
+            ts/test-node/news/news_test.std.ts \
+            ts/test-node/app/SystemTrayService_test.main.ts \
+            ts/test-node/updater/*_test.*.ts
+        env:
+          NODE_ENV: test
+          NODE_OPTIONS: --import=tsx
+          LANG: en-us
 
       - name: Create preload cache
         run: pnpm run build:preload-cache
@@ -51,11 +219,17 @@ jobs:
       - name: Build installer
         run: pnpm run build:release --publish=never --x64
 
+      - name: Start the app
+        run: node scripts/finances/smoke-test.mts
+
       - name: Upload installer
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: finances-windows-x64
-          path: release/*.exe
+          path: |
+            release/*.exe
+            release/*.exe.blockmap
+            release/latest.yml
           if-no-files-found: error
 
       - name: Upload logs on failure
@@ -64,3 +238,86 @@ jobs:
         with:
           name: logs
           path: artifacts
+
+  # Apart from the build, so that the key is never within reach of the
+  # dependencies that run in it
+  release:
+    name: Sign and publish
+    needs: [plan, types, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.fork }}
+          persist-credentials: false
+
+      - name: Setup node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Download everything
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/artifacts
+
+      - name: Install libsignal
+        run: |
+          version="$(node -p "require('./package.json').dependencies['@signalapp/libsignal-client']")"
+          mkdir "$RUNNER_TEMP/sign"
+          cp scripts/finances/{sign-release,release-config}.mts "$RUNNER_TEMP/sign"
+          cd "$RUNNER_TEMP/sign"
+          npm install --ignore-scripts --no-audit --no-fund "@signalapp/libsignal-client@$version"
+
+      - name: Sign
+        run: |
+          cd "$RUNNER_TEMP/sign"
+          node sign-release.mts \
+            "$RUNNER_TEMP/artifacts/finances-windows-x64/finances-desktop-win-x64-$VERSION.exe" "$VERSION"
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          FINANCES_UPDATES_PRIVATE_KEY: ${{ secrets.FINANCES_UPDATES_PRIVATE_KEY }}
+
+      # Everything is uploaded to a draft first: the app must not see a release
+      # that is not complete
+      - name: Publish
+        run: |
+          grep -qx "version: $VERSION" "$RUNNER_TEMP/artifacts/finances-windows-x64/latest.yml"
+          {
+            echo "Finances $VERSION, based on Signal $SIGNAL."
+            echo
+            echo "Source: commit $FORK of this repository plus signal-update.patch, if attached."
+            echo
+            echo "<!-- signal=$SIGNAL fork=$FORK -->"
+          } > notes.md
+          assets=("$RUNNER_TEMP"/artifacts/finances-windows-x64/*)
+          # Empty, and refused by GitHub, when the branch is on the latest version
+          patch="$RUNNER_TEMP/artifacts/source/signal-update.patch"
+          if [ -s "$patch" ]; then assets+=("$patch"); fi
+          gh release create "finances-v$VERSION" --draft --target "$FORK" \
+            --title "Finances $VERSION" --notes-file notes.md \
+            "${assets[@]}"
+          gh release edit "finances-v$VERSION" --draft=false --latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNAL: ${{ needs.plan.outputs.signal }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          FORK: ${{ needs.plan.outputs.fork }}
+
+  failed:
+    name: Remember the failure
+    needs: [plan, types, build, release]
+    if: failure() && needs.plan.outputs.failed-key != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: date > finances-failed.txt
+      - uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: finances-failed.txt
+          key: ${{ needs.plan.outputs.failed-key }}

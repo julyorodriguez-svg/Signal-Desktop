@@ -335,6 +335,12 @@ export class AppLock {
     return this.#locked;
   }
 
+  // The user is about to unlock the app or changing its settings
+  isWindowVisible(): boolean {
+    const window = this.#lockWindow;
+    return window != null && !window.isDestroyed() && window.isVisible();
+  }
+
   getIconId(): AppLockIconIdType {
     return this.#config?.iconId ?? DEFAULT_APP_LOCK_ICON_ID;
   }

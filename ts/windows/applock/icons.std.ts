@@ -22,7 +22,7 @@ export const APP_LOCK_ICON_IDS = [
 export type AppLockIconIdType = (typeof APP_LOCK_ICON_IDS)[number];
 
 // Also the icon of the executable and the installer; see
-// scripts/prepare_applock_build.mjs
+// scripts/finances/prepare-build.mts
 export const DEFAULT_APP_LOCK_ICON_ID: AppLockIconIdType = 'bars';
 
 export function isAppLockIconId(value: unknown): value is AppLockIconIdType {

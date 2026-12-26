@@ -9,7 +9,7 @@ on:
 jobs:
   build-icu-book:
     name: Build ICU Book
-    runs-on: ubuntu-latest-8-cores
+    runs-on: ubuntu-26.04-8-cores
     if: ${{ github.repository == 'signalapp/Signal-Desktop-Private' }}
     timeout-minutes: 30
     steps:
@@ -38,7 +38,7 @@ jobs:
         cancel: storybook-server
 
       - name: Build stories ICU book
-        run: node scripts/compile-stories-icu-lookup.mjs stories
+        run: node scripts/compile-stories-icu-lookup.mts stories
 
       - name: Upload test artifacts
         if: github.event_name == 'workflow_dispatch'
